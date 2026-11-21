@@ -1,6 +1,17 @@
 # Changelog
 
 
+## [0.16.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.16.0) - TBD
+
+### New
+
+* `CtdbLookupEntry::disc_checksum`
+
+### Removed
+
+* `CtdbLookupEntry::album_checksum` (use `CtdbLookupEntry::disc_checksum`)
+
+
 ## [0.15.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.15.0) - 2026-11-19
 
 ### New

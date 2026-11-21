@@ -173,7 +173,7 @@ pub struct CtdbLookupEntry {
 	///
 	/// The cumulative CRC32 of the entire album, equivalent to all the track
 	/// CRCs added together.
-	album_checksum: u32,
+	disc_checksum: u32,
 
 	/// # Track CRCs.
 	///
@@ -198,7 +198,7 @@ impl CtdbLookupEntry {
 		let mut npar = None;
 		let mut stride = None;
 		let mut syndrome = None;
-		let mut album_checksum = None;
+		let mut disc_checksum = None;
 		let mut track_checksums = Vec::with_capacity(toc.audio_len());
 
 		// Run through the pairs.
@@ -210,7 +210,7 @@ impl CtdbLookupEntry {
 				"npar" => { npar = v.parse::<NonZeroU8>().ok(); },
 				"stride" => { stride = v.parse::<NonZeroU16>().ok(); },
 				"syndrome" => { syndrome.replace(v); },
-				"crc32" => { album_checksum = u32::htou(v.as_bytes()); },
+				"crc32" => { disc_checksum = u32::htou(v.as_bytes()); },
 				"trackcrcs" => {
 					for v in v.split_ascii_whitespace() {
 						let v = u32::htou(v.as_bytes())?;
@@ -230,7 +230,7 @@ impl CtdbLookupEntry {
 		let stride = stride?;
 		let syndrome = syndrome?;
 		let parity_settings = CtdbParitySettings::new(npar, stride, syndrome)?;
-		let album_checksum = album_checksum?;
+		let disc_checksum = disc_checksum?;
 
 		// Done!
 		Some(Self {
@@ -238,7 +238,7 @@ impl CtdbLookupEntry {
 			confidence,
 			has_parity,
 			parity_settings,
-			album_checksum,
+			disc_checksum,
 			track_checksums,
 		})
 	}
@@ -246,16 +246,16 @@ impl CtdbLookupEntry {
 
 impl CtdbLookupEntry {
 	#[must_use]
-	/// # Album Checksum.
-	///
-	/// Return the CRC32 checksum corresponding to the entire album.
-	pub const fn album_checksum(&self) -> u32 { self.album_checksum }
-
-	#[must_use]
 	/// # Confidence.
 	///
 	/// Return the "confidence" associated with this entry's checksums.
 	pub const fn confidence(&self) -> NonZeroU16 { self.confidence }
+
+	#[must_use]
+	/// # Album Checksum.
+	///
+	/// Return the CRC32 checksum corresponding to the entire album.
+	pub const fn disc_checksum(&self) -> u32 { self.disc_checksum }
 
 	#[must_use]
 	/// # Entry ID.
@@ -1029,7 +1029,7 @@ mod tests {
 
 		// First entry.
 		assert_eq!(
-			entries[0].album_checksum(),
+			entries[0].disc_checksum(),
 			3_033_676_876,
 		);
 		assert_eq!(
@@ -1058,7 +1058,7 @@ mod tests {
 
 		// Second entry.
 		assert_eq!(
-			entries[1].album_checksum(),
+			entries[1].disc_checksum(),
 			3_033_676_876,
 		);
 		assert_eq!(
