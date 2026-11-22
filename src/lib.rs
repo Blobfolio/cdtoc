@@ -139,7 +139,7 @@ pub use ctdb::{
 	CtdbLookup,
 	CtdbLookupEntry,
 	CtdbParitySettings,
-	CtdbParitySettingsSized,
+	CtdbParitySyndrome,
 	CtdbTrackChecksums,
 };
 #[cfg(feature = "sha1")] pub use shab64::ShaB64;

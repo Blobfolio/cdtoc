@@ -24,6 +24,13 @@ use std::{
 
 
 #[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
+/// # CTDB Parity Syndrome.
+///
+/// This serves as a sort of fingerprint for parity data. Values are little
+/// endian.
+pub type CtdbParitySyndrome<const N: usize> = [u16; N];
+
+#[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
 /// # CTDB Track Checksums.
 ///
 /// A map matching CRC32 track checksums to their cumulative confidence.
@@ -225,12 +232,12 @@ impl CtdbLookupEntry {
 
 		// We should have everything by this point.
 		if track_checksums.len() != toc.audio_len() { return None; }
+		if stride != Some(CtdbParitySettings::STRIDE) { return None; }
 		let id = id?;
 		let confidence = confidence?;
 		let npar = npar?;
-		let stride = stride?;
 		let syndrome = syndrome?;
-		let parity_settings = CtdbParitySettings::new(npar, stride, syndrome)?;
+		let parity_settings = CtdbParitySettings::new(npar, syndrome)?;
 		let disc_checksum = disc_checksum?;
 
 		// Done!
@@ -332,44 +339,39 @@ pub enum CtdbParitySettings {
 	/// # Parity Size: 8.
 	///
 	/// This is used for `[u16; 8]` syndromes.
-	Npar8(CtdbParitySettingsSized<8>),
+	Npar8(CtdbParitySyndrome<8>),
 
 	/// # Parity Size: 16.
 	///
 	/// This is used for `[u16; 16]` syndromes.
-	Npar16(CtdbParitySettingsSized<16>),
+	Npar16(CtdbParitySyndrome<16>),
 }
 
 impl CtdbParitySettings {
+	/// # Stride.
+	///
+	/// The parity stride is always ten sectors worth of samples, `5880`.
+	pub const STRIDE: NonZeroU16 = NonZeroU16::new(5880).unwrap();
+
 	#[must_use]
 	/// # New.
 	///
 	/// This method decodes the base64-encoded syndrome label, returning a new
 	/// instance if valid.
-	const fn new(
-		npar: NonZeroU8,
-		stride: NonZeroU16,
-		syndrome: &str,
-	) -> Option<Self> {
+	const fn new(npar: NonZeroU8, syndrome: &str) -> Option<Self> {
 		// Eight.
 		if npar.get() == 8 {
-			if let Some(syndrome) = CtdbParitySettingsSized::<8>::decode_syndrome(syndrome) {
-				return Some(Self::Npar8(CtdbParitySettingsSized {
-					stride,
-					syndrome,
-				}));
+			if let Some(syndrome) = decode_syndrome8(syndrome) {
+				return Some(Self::Npar8(syndrome));
 			}
 		}
 
 		// Sixteen.
 		else if
 			npar.get() == 16 &&
-			let Some(syndrome) = CtdbParitySettingsSized::<16>::decode_syndrome(syndrome)
+			let Some(syndrome) = decode_syndrome16(syndrome)
 		{
-			return Some(Self::Npar16(CtdbParitySettingsSized {
-				stride,
-				syndrome,
-			}));
+			return Some(Self::Npar16(syndrome));
 		}
 
 		// Dunno!
@@ -394,21 +396,13 @@ impl CtdbParitySettings {
 	///
 	/// Return the expected length of the raw parity data corresponding to
 	/// these settings.
+	///
+	/// This will either be `188_160` or `376_320` bytes depending on the
+	/// number of symbols.
 	pub const fn parity_data_len(self) -> NonZeroUsize {
 		match self {
-			Self::Npar8(v) => v.parity_data_len(),
-			Self::Npar16(v) => v.parity_data_len(),
-		}
-	}
-
-	#[must_use]
-	/// # Parity Stride.
-	///
-	/// Return the parity stride, usually `5880`.
-	pub const fn stride(&self) -> NonZeroU16 {
-		match self {
-			Self::Npar8(v) => v.stride(),
-			Self::Npar16(v) => v.stride(),
+			Self::Npar8(_) =>  const { NonZeroUsize::new(5880 * 8 * 4).unwrap() },
+			Self::Npar16(_) => const { NonZeroUsize::new(5880 * 16 * 4).unwrap() },
 		}
 	}
 
@@ -418,83 +412,13 @@ impl CtdbParitySettings {
 	/// Return the syndrome as a slice of little endian `u16` symbols.
 	///
 	/// The length will always match `self.npar()`. If you need an array
-	/// representation instead, destructure the enum and call `syndrome()` on
-	/// the inner value.
+	/// representation instead, destructure `self`.
 	pub const fn syndrome(&self) -> &[u16] {
 		match self {
-			Self::Npar8(v) => v.syndrome.as_slice(),
-			Self::Npar16(v) => v.syndrome.as_slice(),
+			Self::Npar8(v) => v.as_slice(),
+			Self::Npar16(v) => v.as_slice(),
 		}
 	}
-
-	#[must_use]
-	/// # Validate Parity Data.
-	///
-	/// Verify [downloaded raw parity data](CtdbLookupEntry::parity_data_url)
-	/// has the expected length and syndrome.
-	pub fn verify_parity_data(&self, parity_data: &[u8]) -> bool {
-		match self {
-			Self::Npar8(v) => v.verify_parity_data(parity_data),
-			Self::Npar16(v) => v.verify_parity_data(parity_data),
-		}
-	}
-}
-
-
-
-#[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-/// # CUETools Parity Settings (Sized).
-///
-/// This holds the size-specific data embedded by the variants of the
-/// [`CtdbParitySettings`] enum.
-pub struct CtdbParitySettingsSized<const N: usize> {
-	/// # Stride.
-	stride: NonZeroU16,
-
-	/// # Syndrome.
-	syndrome: [u16; N],
-}
-
-impl<const N: usize> CtdbParitySettingsSized<N> {
-	#[expect(clippy::cast_possible_truncation, reason = "False positive.")]
-	#[must_use]
-	/// # Parity Size.
-	///
-	/// Return the number of parity symbols, either eight or sixteen.
-	pub const fn npar() -> NonZeroU8 {
-		const {
-			assert!(N == 8 || N == 16, "BUG: parity size must be 8 or 16.");
-		}
-
-		const { NonZeroU8::new(N as u8).unwrap() }
-	}
-
-	#[expect(clippy::missing_panics_doc, reason = "False positive.")]
-	#[must_use]
-	/// # Parity Data Length.
-	///
-	/// Return the expected length of the raw parity data corresponding to
-	/// these settings.
-	pub const fn parity_data_len(&self) -> NonZeroUsize {
-		const {
-			assert!(N == 8 || N == 16, "BUG: parity size must be 8 or 16.");
-		}
-
-		NonZeroUsize::new((self.stride().get() as usize) * N * 4).unwrap()
-	}
-
-	#[must_use]
-	/// # Parity Stride.
-	///
-	/// Return the parity stride, usually `5880`.
-	pub const fn stride(&self) -> NonZeroU16 { self.stride }
-
-	#[must_use]
-	/// # Syndrome.
-	///
-	/// Return the syndrome as an array of little endian `u16` symbols.
-	pub const fn syndrome(&self) -> [u16; N] { self.syndrome }
 
 	#[must_use]
 	/// # Validate Parity Data.
@@ -506,7 +430,7 @@ impl<const N: usize> CtdbParitySettingsSized<N> {
 		parity_data.len() == self.parity_data_len().get() &&
 
 		// Check syndrome.
-		self.syndrome.iter()
+		self.syndrome().iter()
 			.copied()
 			.eq(
 				parity_data.as_chunks::<2>()
@@ -514,136 +438,8 @@ impl<const N: usize> CtdbParitySettingsSized<N> {
 					.iter()
 					.copied()
 					.map(u16::from_le_bytes)
-					.step_by(usize::from(self.stride().get()) * 2)
+					.step_by(usize::from(Self::STRIDE.get()) * 2)
 			)
-	}
-}
-
-impl CtdbParitySettingsSized<8> {
-	/// # Syndrome From Base64.
-	///
-	/// The XML representation uses the standard base64 alphabet, so decoding
-	/// is straightforward, and because the sizing is fixed, we can be explicit
-	/// with it.
-	const fn decode_syndrome(raw: &str) -> Option<[u16; 8]> {
-		let [ raw @ .., b'=', b'=' ] = raw.as_bytes() else { return None; };
-		let Some(raw) = raw.as_array::<22>() else { return None; };
-		let Some(raw) = unmap_syndrome_base64(raw) else { return None; };
-
-		Some([
-			u16::from_le_bytes([
-				((raw[0] & 0b0011_1111) << 2) | (raw[1] >> 4),
-				((raw[1] & 0b0000_1111) << 4) | (raw[2] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[2] & 0b0000_0011) << 6) | raw[3] & 0b0011_1111,
-				((raw[4] & 0b0011_1111) << 2) | (raw[5] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[5] & 0b0000_1111) << 4) | (raw[6] >> 2),
-				((raw[6] & 0b0000_0011) << 6) | raw[7] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[8] & 0b0011_1111) << 2) | (raw[9] >> 4),
-				((raw[9] & 0b0000_1111) << 4) | (raw[10] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[10] & 0b0000_0011) << 6) | raw[11] & 0b0011_1111,
-				((raw[12] & 0b0011_1111) << 2) | (raw[13] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[13] & 0b0000_1111) << 4) | (raw[14] >> 2),
-				((raw[14] & 0b0000_0011) << 6) | raw[15] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[16] & 0b0011_1111) << 2) | (raw[17] >> 4),
-				((raw[17] & 0b0000_1111) << 4) | (raw[18] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[18] & 0b0000_0011) << 6) | raw[19] & 0b0011_1111,
-				((raw[20] & 0b0011_1111) << 2) | (raw[21] >> 4),
-			]),
-		])
-	}
-}
-
-impl CtdbParitySettingsSized<16> {
-	/// # Syndrome From Base64.
-	///
-	/// The XML representation uses the standard base64 alphabet, so decoding
-	/// is straightforward, and because the sizing is fixed, we can be explicit
-	/// with it.
-	const fn decode_syndrome(raw: &str) -> Option<[u16; 16]> {
-		let [ raw @ .., b'=' ] = raw.as_bytes() else { return None; };
-		let Some(raw) = raw.as_array::<43>() else { return None; };
-		let Some(raw) = unmap_syndrome_base64(raw) else { return None; };
-
-		Some([
-			u16::from_le_bytes([
-				((raw[0] & 0b0011_1111) << 2) | (raw[1] >> 4),
-				((raw[1] & 0b0000_1111) << 4) | (raw[2] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[2] & 0b0000_0011) << 6) | raw[3] & 0b0011_1111,
-				((raw[4] & 0b0011_1111) << 2) | (raw[5] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[5] & 0b0000_1111) << 4) | (raw[6] >> 2),
-				((raw[6] & 0b0000_0011) << 6) | raw[7] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[8] & 0b0011_1111) << 2) | (raw[9] >> 4),
-				((raw[9] & 0b0000_1111) << 4) | (raw[10] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[10] & 0b0000_0011) << 6) | raw[11] & 0b0011_1111,
-				((raw[12] & 0b0011_1111) << 2) | (raw[13] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[13] & 0b0000_1111) << 4) | (raw[14] >> 2),
-				((raw[14] & 0b0000_0011) << 6) | raw[15] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[16] & 0b0011_1111) << 2) | (raw[17] >> 4),
-				((raw[17] & 0b0000_1111) << 4) | (raw[18] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[18] & 0b0000_0011) << 6) | raw[19] & 0b0011_1111,
-				((raw[20] & 0b0011_1111) << 2) | (raw[21] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[21] & 0b0000_1111) << 4) | (raw[22] >> 2),
-				((raw[22] & 0b0000_0011) << 6) | raw[23] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[24] & 0b0011_1111) << 2) | (raw[25] >> 4),
-				((raw[25] & 0b0000_1111) << 4) | (raw[26] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[26] & 0b0000_0011) << 6) | raw[27] & 0b0011_1111,
-				((raw[28] & 0b0011_1111) << 2) | (raw[29] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[29] & 0b0000_1111) << 4) | (raw[30] >> 2),
-				((raw[30] & 0b0000_0011) << 6) | raw[31] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[32] & 0b0011_1111) << 2) | (raw[33] >> 4),
-				((raw[33] & 0b0000_1111) << 4) | (raw[34] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[34] & 0b0000_0011) << 6) | raw[35] & 0b0011_1111,
-				((raw[36] & 0b0011_1111) << 2) | (raw[37] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[37] & 0b0000_1111) << 4) | (raw[38] >> 2),
-				((raw[38] & 0b0000_0011) << 6) | raw[39] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[40] & 0b0011_1111) << 2) | (raw[41] >> 4),
-				((raw[41] & 0b0000_1111) << 4) | (raw[42] >> 2),
-			]),
-		])
 	}
 }
 
@@ -812,6 +608,132 @@ impl Toc {
 }
 
 
+
+#[must_use]
+/// # Syndrome (8) From Base64.
+///
+/// The XML representation uses the standard base64 alphabet, so decoding
+/// is straightforward, and because the sizing is fixed, we can be explicit
+/// with it.
+const fn decode_syndrome8(raw: &str) -> Option<CtdbParitySyndrome<8>> {
+	let [ raw @ .., b'=', b'=' ] = raw.as_bytes() else { return None; };
+	let Some(raw) = raw.as_array::<22>() else { return None; };
+	let Some(raw) = unmap_syndrome_base64(raw) else { return None; };
+
+	Some([
+		u16::from_le_bytes([
+			((raw[0] & 0b0011_1111) << 2) | (raw[1] >> 4),
+			((raw[1] & 0b0000_1111) << 4) | (raw[2] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[2] & 0b0000_0011) << 6) | raw[3] & 0b0011_1111,
+			((raw[4] & 0b0011_1111) << 2) | (raw[5] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[5] & 0b0000_1111) << 4) | (raw[6] >> 2),
+			((raw[6] & 0b0000_0011) << 6) | raw[7] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[8] & 0b0011_1111) << 2) | (raw[9] >> 4),
+			((raw[9] & 0b0000_1111) << 4) | (raw[10] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[10] & 0b0000_0011) << 6) | raw[11] & 0b0011_1111,
+			((raw[12] & 0b0011_1111) << 2) | (raw[13] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[13] & 0b0000_1111) << 4) | (raw[14] >> 2),
+			((raw[14] & 0b0000_0011) << 6) | raw[15] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[16] & 0b0011_1111) << 2) | (raw[17] >> 4),
+			((raw[17] & 0b0000_1111) << 4) | (raw[18] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[18] & 0b0000_0011) << 6) | raw[19] & 0b0011_1111,
+			((raw[20] & 0b0011_1111) << 2) | (raw[21] >> 4),
+		]),
+	])
+}
+
+#[must_use]
+/// # Syndrome (16) From Base64.
+///
+/// The XML representation uses the standard base64 alphabet, so decoding
+/// is straightforward, and because the sizing is fixed, we can be explicit
+/// with it.
+const fn decode_syndrome16(raw: &str) -> Option<CtdbParitySyndrome<16>> {
+	let [ raw @ .., b'=' ] = raw.as_bytes() else { return None; };
+	let Some(raw) = raw.as_array::<43>() else { return None; };
+	let Some(raw) = unmap_syndrome_base64(raw) else { return None; };
+
+	Some([
+		u16::from_le_bytes([
+			((raw[0] & 0b0011_1111) << 2) | (raw[1] >> 4),
+			((raw[1] & 0b0000_1111) << 4) | (raw[2] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[2] & 0b0000_0011) << 6) | raw[3] & 0b0011_1111,
+			((raw[4] & 0b0011_1111) << 2) | (raw[5] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[5] & 0b0000_1111) << 4) | (raw[6] >> 2),
+			((raw[6] & 0b0000_0011) << 6) | raw[7] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[8] & 0b0011_1111) << 2) | (raw[9] >> 4),
+			((raw[9] & 0b0000_1111) << 4) | (raw[10] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[10] & 0b0000_0011) << 6) | raw[11] & 0b0011_1111,
+			((raw[12] & 0b0011_1111) << 2) | (raw[13] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[13] & 0b0000_1111) << 4) | (raw[14] >> 2),
+			((raw[14] & 0b0000_0011) << 6) | raw[15] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[16] & 0b0011_1111) << 2) | (raw[17] >> 4),
+			((raw[17] & 0b0000_1111) << 4) | (raw[18] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[18] & 0b0000_0011) << 6) | raw[19] & 0b0011_1111,
+			((raw[20] & 0b0011_1111) << 2) | (raw[21] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[21] & 0b0000_1111) << 4) | (raw[22] >> 2),
+			((raw[22] & 0b0000_0011) << 6) | raw[23] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[24] & 0b0011_1111) << 2) | (raw[25] >> 4),
+			((raw[25] & 0b0000_1111) << 4) | (raw[26] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[26] & 0b0000_0011) << 6) | raw[27] & 0b0011_1111,
+			((raw[28] & 0b0011_1111) << 2) | (raw[29] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[29] & 0b0000_1111) << 4) | (raw[30] >> 2),
+			((raw[30] & 0b0000_0011) << 6) | raw[31] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[32] & 0b0011_1111) << 2) | (raw[33] >> 4),
+			((raw[33] & 0b0000_1111) << 4) | (raw[34] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[34] & 0b0000_0011) << 6) | raw[35] & 0b0011_1111,
+			((raw[36] & 0b0011_1111) << 2) | (raw[37] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[37] & 0b0000_1111) << 4) | (raw[38] >> 2),
+			((raw[38] & 0b0000_0011) << 6) | raw[39] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[40] & 0b0011_1111) << 2) | (raw[41] >> 4),
+			((raw[41] & 0b0000_1111) << 4) | (raw[42] >> 2),
+		]),
+	])
+}
 
 #[must_use]
 /// # Unamp Syndrome Base64.
@@ -1113,10 +1035,7 @@ mod tests {
 		);
 		assert_eq!(
 			entries[0].parity_settings(),
-			CtdbParitySettings::Npar16(CtdbParitySettingsSized {
-				stride: NonZeroU16::new(5880).unwrap(),
-				syndrome: [48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128],
-			}),
+			CtdbParitySettings::Npar16([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128]),
 		);
 		assert!(entries[0].has_parity_data());
 		assert_eq!(
@@ -1143,10 +1062,7 @@ mod tests {
 		);
 		assert_eq!(
 			entries[1].parity_settings(),
-			CtdbParitySettings::Npar8(CtdbParitySettingsSized {
-				stride: NonZeroU16::new(5880).unwrap(),
-				syndrome: [48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306],
-			}),
+			CtdbParitySettings::Npar8([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306]),
 		);
 		assert!(! entries[1].has_parity_data());
 		assert!(entries[1].parity_data_url().is_none());

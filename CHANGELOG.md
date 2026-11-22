@@ -9,12 +9,22 @@
 * `CtdbLookupEntry::has_parity_data`
 * `CtdbParitySettings::parity_data_len`
 * `CtdbParitySettings::verify_parity_data`
-* `CtdbParitySettingsSized::parity_data_len`
-* `CtdbParitySettingsSized::verify_parity_data`
+* `CtdbParitySyndrome` (type alias)
+
+### Changed
+
+* Parity stride is now hardcoded (`5880`)
+* Improved test coverage
+* Miscellaneous code cleanup and lints
+
+### Breaking
+
+* `CtdbParitySettings` variants now store `CtdbParitySyndrome` directly
 
 ### Removed
 
 * `CtdbLookupEntry::album_checksum` (use `CtdbLookupEntry::disc_checksum`)
+* `CtdbParitySettingsSized`
 
 
 ## [0.15.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.15.0) - 2026-11-19
