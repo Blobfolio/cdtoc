@@ -407,6 +407,36 @@ impl CtdbParitySettings {
 	}
 
 	#[must_use]
+	/// # Parse Parity Data.
+	///
+	/// Verify the length and syndrome of the [raw parity data](CtdbLookupEntry::parity_data_url),
+	/// returning it in the appropriate format — little endian `u16` — if
+	/// valid.
+	pub fn parse_parity_data(&self, parity_data: &[u8]) -> Option<Vec<u16>> {
+		// Short circuit: bail if the length is invalid.
+		if parity_data.len() != self.parity_data_len().get() {
+			return None;
+		}
+
+		// Go ahead and allocate the output.
+		let out: Vec<u16> = parity_data.as_chunks::<2>()
+			.0
+			.iter()
+			.copied()
+			.map(u16::from_le_bytes)
+			.collect();
+
+		// Check syndrome.
+		if self.syndrome().iter()
+			.copied()
+			.eq(out.iter().copied().step_by(usize::from(Self::STRIDE.get()) * 2))
+		{
+			Some(out)
+		}
+		else { None }
+	}
+
+	#[must_use]
 	/// # Syndrome.
 	///
 	/// Return the syndrome as a slice of little endian `u16` symbols.
@@ -418,28 +448,6 @@ impl CtdbParitySettings {
 			Self::Npar8(v) => v.as_slice(),
 			Self::Npar16(v) => v.as_slice(),
 		}
-	}
-
-	#[must_use]
-	/// # Validate Parity Data.
-	///
-	/// Verify [downloaded raw parity data](CtdbLookupEntry::parity_data_url)
-	/// has the expected length and syndrome.
-	pub fn verify_parity_data(&self, parity_data: &[u8]) -> bool {
-		// Check length.
-		parity_data.len() == self.parity_data_len().get() &&
-
-		// Check syndrome.
-		self.syndrome().iter()
-			.copied()
-			.eq(
-				parity_data.as_chunks::<2>()
-					.0
-					.iter()
-					.copied()
-					.map(u16::from_le_bytes)
-					.step_by(usize::from(Self::STRIDE.get()) * 2)
-			)
 	}
 }
 
@@ -1084,7 +1092,7 @@ mod tests {
 	}
 
 	#[test]
-	fn t_verify_parity_data() {
+	fn t_parse_parity_data() {
 		let toc = Toc::from_cdtoc("F+96+4173+8BDF+C8C7+11443+15E6B+192F6+1DB52+21D82+26CD7+2B227+3084B+35C25+39A3F+3D63F+449EF+4E4AB").expect("Invalid TOC");
 		let xml = r#"
 		<entry confidence="322" crc32="b4d23c4c" hasparity="http://p.cuetools.net/66312" id="66312" npar="16" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti83FUPPUo4BoWh0Kypqj+EOM=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
@@ -1101,28 +1109,28 @@ mod tests {
 		let data8 = std::fs::read(&data8).expect("Unable to read ctdb-290640.bin.");
 
 		// The first entry should match data16.
-		assert!(entries[0].parity_settings().verify_parity_data(&data16));
-		assert!(! entries[0].parity_settings().verify_parity_data(&data8));
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
+		assert!(entries[0].parity_settings().parse_parity_data(&data8).is_none());
 
 		// The second entry should match data8.
-		assert!(! entries[1].parity_settings().verify_parity_data(&data16));
-		assert!(entries[1].parity_settings().verify_parity_data(&data8));
+		assert!(entries[1].parity_settings().parse_parity_data(&data16).is_none());
+		assert!(entries[1].parity_settings().parse_parity_data(&data8).is_some());
 
 		// Sanity check: if we change a value, the match should break.
 		let first = data16[0];
 		if first == 0 { data16[0] = 1; }
 		else { data16[0] = 0; }
-		assert!(! entries[0].parity_settings().verify_parity_data(&data16));
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_none());
 
 		// Back to normal.
 		data16[0] = first;
-		assert!(entries[0].parity_settings().verify_parity_data(&data16));
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
 
 		// Sanity check: if we change the length, the match should break.
 		let last = data16.pop().unwrap();
-		assert!(! entries[0].parity_settings().verify_parity_data(&data16));
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_none());
 		data16.push(last);
-		assert!(entries[0].parity_settings().verify_parity_data(&data16));
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
 	}
 
 	#[test]
