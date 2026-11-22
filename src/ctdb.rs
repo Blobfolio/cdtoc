@@ -17,6 +17,7 @@ use std::{
 	num::{
 		NonZeroU16,
 		NonZeroU8,
+		NonZeroUsize,
 	},
 };
 
@@ -389,6 +390,18 @@ impl CtdbParitySettings {
 	}
 
 	#[must_use]
+	/// # Parity Data Length.
+	///
+	/// Return the expected length of the raw parity data corresponding to
+	/// these settings.
+	pub const fn parity_data_len(self) -> NonZeroUsize {
+		match self {
+			Self::Npar8(v) => v.parity_data_len(),
+			Self::Npar16(v) => v.parity_data_len(),
+		}
+	}
+
+	#[must_use]
 	/// # Parity Stride.
 	///
 	/// Return the parity stride, usually `5880`.
@@ -411,6 +424,18 @@ impl CtdbParitySettings {
 		match self {
 			Self::Npar8(v) => v.syndrome.as_slice(),
 			Self::Npar16(v) => v.syndrome.as_slice(),
+		}
+	}
+
+	#[must_use]
+	/// # Validate Parity Data.
+	///
+	/// Verify [downloaded raw parity data](CtdbLookupEntry::parity_data_url)
+	/// has the expected length and syndrome.
+	pub fn verify_parity_data(&self, parity_data: &[u8]) -> bool {
+		match self {
+			Self::Npar8(v) => v.verify_parity_data(parity_data),
+			Self::Npar16(v) => v.verify_parity_data(parity_data),
 		}
 	}
 }
@@ -445,6 +470,20 @@ impl<const N: usize> CtdbParitySettingsSized<N> {
 		const { NonZeroU8::new(N as u8).unwrap() }
 	}
 
+	#[expect(clippy::missing_panics_doc, reason = "False positive.")]
+	#[must_use]
+	/// # Parity Data Length.
+	///
+	/// Return the expected length of the raw parity data corresponding to
+	/// these settings.
+	pub const fn parity_data_len(&self) -> NonZeroUsize {
+		const {
+			assert!(N == 8 || N == 16, "BUG: parity size must be 8 or 16.");
+		}
+
+		NonZeroUsize::new((self.stride().get() as usize) * N * 4).unwrap()
+	}
+
 	#[must_use]
 	/// # Parity Stride.
 	///
@@ -456,6 +495,28 @@ impl<const N: usize> CtdbParitySettingsSized<N> {
 	///
 	/// Return the syndrome as an array of little endian `u16` symbols.
 	pub const fn syndrome(&self) -> [u16; N] { self.syndrome }
+
+	#[must_use]
+	/// # Validate Parity Data.
+	///
+	/// Verify [downloaded raw parity data](CtdbLookupEntry::parity_data_url)
+	/// has the expected length and syndrome.
+	pub fn verify_parity_data(&self, parity_data: &[u8]) -> bool {
+		// Check length.
+		parity_data.len() == self.parity_data_len().get() &&
+
+		// Check syndrome.
+		self.syndrome.iter()
+			.copied()
+			.eq(
+				parity_data.as_chunks::<2>()
+					.0
+					.iter()
+					.copied()
+					.map(u16::from_le_bytes)
+					.step_by(usize::from(self.stride().get()) * 2)
+			)
+	}
 }
 
 impl CtdbParitySettingsSized<8> {
@@ -1104,6 +1165,48 @@ mod tests {
 			);
 		}
 		assert!(entries[1].track_checksum(16).is_none());
+	}
+
+	#[test]
+	fn t_verify_parity_data() {
+		let toc = Toc::from_cdtoc("F+96+4173+8BDF+C8C7+11443+15E6B+192F6+1DB52+21D82+26CD7+2B227+3084B+35C25+39A3F+3D63F+449EF+4E4AB").expect("Invalid TOC");
+		let xml = r#"
+		<entry confidence="322" crc32="b4d23c4c" hasparity="http://p.cuetools.net/66312" id="66312" npar="16" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti83FUPPUo4BoWh0Kypqj+EOM=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
+		<entry confidence="3" crc32="b4d23c4c" hasparity="http://p.cuetools.net/290640" id="290640" npar="8" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti8w==" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:269521" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
+		"#;
+		let lookup = CtdbLookup::from_xml(xml, &toc).expect("Failed to parse lookup.");
+		let entries = lookup.entries();
+		assert_eq!(entries.len(), 2);
+
+		// Parity data, two sizes.
+		let data16 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skel/ctdb-66312.bin");
+		let mut data16 = std::fs::read(&data16).expect("Unable to read ctdb-66312.bin.");
+		let data8 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skel/ctdb-290640.bin");
+		let data8 = std::fs::read(&data8).expect("Unable to read ctdb-290640.bin.");
+
+		// The first entry should match data16.
+		assert!(entries[0].parity_settings().verify_parity_data(&data16));
+		assert!(! entries[0].parity_settings().verify_parity_data(&data8));
+
+		// The second entry should match data8.
+		assert!(! entries[1].parity_settings().verify_parity_data(&data16));
+		assert!(entries[1].parity_settings().verify_parity_data(&data8));
+
+		// Sanity check: if we change a value, the match should break.
+		let first = data16[0];
+		if first == 0 { data16[0] = 1; }
+		else { data16[0] = 0; }
+		assert!(! entries[0].parity_settings().verify_parity_data(&data16));
+
+		// Back to normal.
+		data16[0] = first;
+		assert!(entries[0].parity_settings().verify_parity_data(&data16));
+
+		// Sanity check: if we change the length, the match should break.
+		let last = data16.pop().unwrap();
+		assert!(! entries[0].parity_settings().verify_parity_data(&data16));
+		data16.push(last);
+		assert!(entries[0].parity_settings().verify_parity_data(&data16));
 	}
 
 	#[test]

@@ -7,6 +7,10 @@
 
 * `CtdbLookupEntry::disc_checksum`
 * `CtdbLookupEntry::has_parity_data`
+* `CtdbParitySettings::parity_data_len`
+* `CtdbParitySettings::verify_parity_data`
+* `CtdbParitySettingsSized::parity_data_len`
+* `CtdbParitySettingsSized::verify_parity_data`
 
 ### Removed
 
