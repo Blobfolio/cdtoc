@@ -258,6 +258,14 @@ impl CtdbLookupEntry {
 	pub const fn disc_checksum(&self) -> u32 { self.disc_checksum }
 
 	#[must_use]
+	/// # Has Parity Data URL?
+	///
+	/// Returns `true` if the entry has an associated parity data URL.
+	///
+	/// See also [`CtdbLookupEntry::parity_data_url`].
+	pub const fn has_parity_data(&self) -> bool { self.has_parity }
+
+	#[must_use]
 	/// # Entry ID.
 	///
 	/// Return the ID for the entry.
@@ -270,6 +278,8 @@ impl CtdbLookupEntry {
 	///
 	/// Note that while many entries can share the same checksums/syndrome,
 	/// the data will only be attached to one of them.
+	///
+	/// See also [`CtdbLookupEntry::has_parity_data`].
 	pub fn parity_data_url(&self) -> Option<String> {
 		if self.has_parity { Some(format!("http://p.cuetools.net/{}", self.id())) }
 		else { None }
@@ -1021,7 +1031,7 @@ mod tests {
 		let toc = Toc::from_cdtoc("F+96+4173+8BDF+C8C7+11443+15E6B+192F6+1DB52+21D82+26CD7+2B227+3084B+35C25+39A3F+3D63F+449EF+4E4AB").expect("Invalid TOC");
 		let xml = r#"
 		<entry confidence="322" crc32="b4d23c4c" hasparity="http://p.cuetools.net/66312" id="66312" npar="16" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti83FUPPUo4BoWh0Kypqj+EOM=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
-		<entry confidence="3" crc32="b4d23c4c" hasparity="http://p.cuetools.net/290640" id="290640" npar="8" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti8w==" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:269521" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
+		<entry confidence="3" crc32="b4d23c4c" id="290640" npar="8" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti8w==" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:269521" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
 		"#;
 		let lookup = CtdbLookup::from_xml(xml, &toc).expect("Failed to parse lookup.");
 		let entries = lookup.entries();
@@ -1047,6 +1057,7 @@ mod tests {
 				syndrome: [48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128],
 			}),
 		);
+		assert!(entries[0].has_parity_data());
 		assert_eq!(
 			entries[0].parity_data_url().as_deref(),
 			Some("http://p.cuetools.net/66312"),
@@ -1076,10 +1087,8 @@ mod tests {
 				syndrome: [48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306],
 			}),
 		);
-		assert_eq!(
-			entries[1].parity_data_url().as_deref(),
-			Some("http://p.cuetools.net/290640"),
-		);
+		assert!(! entries[1].has_parity_data());
+		assert!(entries[1].parity_data_url().is_none());
 		assert_eq!(
 			entries[1].track_checksums(),
 			CRCS,

@@ -6,6 +6,7 @@
 ### New
 
 * `CtdbLookupEntry::disc_checksum`
+* `CtdbLookupEntry::has_parity_data`
 
 ### Removed
 
