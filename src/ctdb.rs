@@ -122,12 +122,52 @@ impl CtdbLookup {
 	pub const fn entries(&self) -> &[CtdbLookupEntry] { self.entries.as_slice() }
 
 	#[must_use]
+	/// # (Single) Track Checksums.
+	///
+	/// Return the combined `checksum => confidence` pairs found across all
+	/// entries for a given track, or `None` if the track is HTOA or out of
+	/// range.
+	///
+	/// If you need this data for all tracks, use [`CtdbLookup::track_checksums`]
+	/// instead.
+	pub fn single_track_checksums(&self, track: u8) -> Option<CtdbTrackChecksums> {
+		use std::collections::btree_map::Entry;
+
+		// This shouldn't be reachable.
+		let entries = self.entries();
+		if entries.is_empty() {
+			std::hint::cold_path();
+			return None;
+		}
+
+		let mut out = CtdbTrackChecksums::new();
+		for e in self.entries() {
+			let Some(chk) = e.track_checksum(track) else { continue; };
+			let confidence = e.confidence();
+			match out.entry(chk) {
+				Entry::Vacant(e) => { e.insert(confidence); },
+				Entry::Occupied(mut e) => {
+					let e = e.get_mut();
+					*e = e.saturating_add(confidence.get());
+				},
+			}
+		}
+
+		// Done!
+		if out.is_empty() { None }
+		else { Some(out) }
+	}
+
+	#[must_use]
 	/// # Track Checksums.
 	///
 	/// Return a vector — indexed by track number (`n-1`) — of the combined
 	/// `checksum => confidence` pairs found across all entries.
 	///
 	/// This method is an infallible alternative to [`Toc::ctdb_parse_checksums`].
+	///
+	/// If you only need this data for a specific track, use
+	/// [`CtdbLookup::single_track_checksums`] instead.
 	pub fn track_checksums(&self) -> Vec<CtdbTrackChecksums> {
 		use std::collections::btree_map::Entry;
 
@@ -847,6 +887,8 @@ const fn unmap_syndrome_base64<const N: usize>(enc: &[u8; N]) -> Option<[u8; N]>
 /// This method compares the `"toc"` from a CTDB lookup entry with the
 /// reference [`Toc`], returning true if all the audio tracks have the expected
 /// length.
+///
+/// (Whole-album offset and data track differences are allowed.)
 fn verify_toc_loose(raw: &str, toc: &Toc) -> bool {
 	/// # Audio or Data Track Position.
 	enum AudioOrData {
@@ -1164,6 +1206,15 @@ mod tests {
 			);
 		}
 		assert!(entries[1].track_checksum(16).is_none());
+
+		// Single checksum should combine the confidences.
+		let checksums = lookup.single_track_checksums(1)
+			.expect("Expected checksums!");
+		assert_eq!(checksums.len(), 1);
+		assert_eq!(
+			checksums.first_key_value().map(|(k, v)| (*k, *v)),
+			Some((0x4c6d94b1_u32, NonZeroU16::new(325).unwrap())),
+		);
 	}
 
 	#[test]
