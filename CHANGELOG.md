@@ -7,6 +7,7 @@
 
 * `CtdbLookupEntry::disc_checksum`
 * `CtdbLookupEntry::has_parity_data`
+* `CtdbParityData`
 * `CtdbParitySettings::parity_data_len`
 * `CtdbParitySettings::parse_parity_data`
 * `CtdbParitySyndrome` (type alias)

@@ -138,8 +138,10 @@ pub use accuraterip::{
 pub use ctdb::{
 	CtdbLookup,
 	CtdbLookupEntry,
+	CtdbParityData,
 	CtdbParitySettings,
 	CtdbParitySyndrome,
+	CtdbRawParityData,
 	CtdbTrackChecksums,
 };
 #[cfg(feature = "sha1")] pub use shab64::ShaB64;

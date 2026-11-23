@@ -24,6 +24,13 @@ use std::{
 
 
 #[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
+/// # Raw CTDB Parity Data.
+///
+/// The raw parity data downloaded from [`CtdbLookupEntry::parity_data_url`],
+/// reformatted as little endian `u16` samples.
+pub type CtdbRawParityData<const N: usize> = Box<[u16; N]>;
+
+#[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
 /// # CTDB Parity Syndrome.
 ///
 /// This serves as a sort of fingerprint for parity data. Values are little
@@ -327,14 +334,102 @@ impl CtdbLookupEntry {
 
 
 #[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
+#[derive(Debug, Clone, Eq, PartialEq)]
+/// # CUETools Parity Data.
+///
+/// This struct holds parity data downloaded from the
+/// [CUETools Database](https://cue.tools/wiki/CUETools_Database). Instances
+/// are created by [CtdbParitySettings::parse_parity_data].
+///
+/// Note that only records with "npar" values of 8 and 16, and "stride" of
+/// 5880 are supported. (It's unclear if any other values are actually used?)
+pub enum CtdbParityData {
+	/// # Parity Size: 8.
+	///
+	/// This is used for records with eight symbols.
+	Npar8(CtdbRawParityData<{(CtdbParitySettings::STRIDE.get() as usize) * 8 * 2}>),
+
+	/// # Parity Size: 16.
+	///
+	/// This is used for records with sixteen symbols.
+	Npar16(CtdbRawParityData<{(CtdbParitySettings::STRIDE.get() as usize) * 16 * 2}>),
+}
+
+impl CtdbParityData {
+	#[must_use]
+	/// # Parse Parity Data.
+	///
+	/// Verify the length and syndrome of the [raw parity data](CtdbLookupEntry::parity_data_url),
+	/// returning it in the appropriate format — little endian `u16` — if
+	/// valid.
+	fn new(settings: &CtdbParitySettings, raw: &[u8]) -> Option<Self> {
+		/// # Verify and Convert.
+		fn verify_and_convert<const NPAR: usize, const DATA: usize>(
+			syndrome: &[u16; NPAR],
+			raw: &[u8]
+		) -> Option<Box<[u16; DATA]>> {
+			const {
+				assert!(NPAR == 8 || NPAR == 16, "BUG: npar must be 8 or 16.");
+				assert!(DATA == NPAR * 5880 * 2, "BUG: invalid parity length for npar.");
+			}
+
+			// Group by pair and make sure the length matches what we're
+			// expecting.
+			let pairs = raw.as_chunks::<2>();
+			if pairs.0.len() != DATA || ! pairs.1.is_empty() {
+				return None;
+			}
+
+			// Optimistically build the output.
+			let out: Box<[u16; DATA]> = pairs.0
+				.iter()
+				.copied()
+				.map(u16::from_le_bytes)
+				.collect::<Vec<u16>>()
+				.try_into()
+				.ok()?;
+
+			// Return it if the syndrome matches!
+			if syndrome.iter().copied()
+				.eq(out.iter().copied().step_by(usize::from(CtdbParitySettings::STRIDE.get()) * 2))
+			{
+				Some(out)
+			}
+			else { None }
+		}
+
+		match settings {
+			CtdbParitySettings::Npar8(v) => verify_and_convert(v, raw).map(Self::Npar8),
+			CtdbParitySettings::Npar16(v) => verify_and_convert(v, raw).map(Self::Npar16),
+		}
+	}
+
+	#[must_use]
+	/// # As Slice.
+	///
+	/// Return the parity data as a slice. If you need an array representation
+	/// instead, destructure `self`.
+	pub const fn as_slice(&self) -> &[u16] {
+		match self {
+			Self::Npar8(v) => v.as_slice(),
+			Self::Npar16(v) => v.as_slice(),
+		}
+	}
+}
+
+
+
+#[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 /// # CUETools Parity Settings.
 ///
 /// This struct holds the parity size, stride, and syndrome data for a single
 /// [CUETools Database](https://cue.tools/wiki/CUETools_Database) lookup entry.
 ///
-/// Note that only records with "npar" values of 8 and 16 are supported. (It's
-/// unclear if other sizes are even used?)
+/// Instances are returned by [`CtdbLookupEntry::parity_settings`].
+///
+/// Note that only records with "npar" values of 8 and 16, and "stride" of
+/// 5880 are supported. (It's unclear if any other values are actually used.)
 pub enum CtdbParitySettings {
 	/// # Parity Size: 8.
 	///
@@ -401,8 +496,8 @@ impl CtdbParitySettings {
 	/// number of symbols.
 	pub const fn parity_data_len(self) -> NonZeroUsize {
 		match self {
-			Self::Npar8(_) =>  const { NonZeroUsize::new(5880 * 8 * 4).unwrap() },
-			Self::Npar16(_) => const { NonZeroUsize::new(5880 * 16 * 4).unwrap() },
+			Self::Npar8(_) =>  const { NonZeroUsize::new((Self::STRIDE.get() as usize) * 8 * 4).unwrap() },
+			Self::Npar16(_) => const { NonZeroUsize::new((Self::STRIDE.get() as usize) * 16 * 4).unwrap() },
 		}
 	}
 
@@ -412,28 +507,8 @@ impl CtdbParitySettings {
 	/// Verify the length and syndrome of the [raw parity data](CtdbLookupEntry::parity_data_url),
 	/// returning it in the appropriate format — little endian `u16` — if
 	/// valid.
-	pub fn parse_parity_data(&self, parity_data: &[u8]) -> Option<Vec<u16>> {
-		// Short circuit: bail if the length is invalid.
-		if parity_data.len() != self.parity_data_len().get() {
-			return None;
-		}
-
-		// Go ahead and allocate the output.
-		let out: Vec<u16> = parity_data.as_chunks::<2>()
-			.0
-			.iter()
-			.copied()
-			.map(u16::from_le_bytes)
-			.collect();
-
-		// Check syndrome.
-		if self.syndrome().iter()
-			.copied()
-			.eq(out.iter().copied().step_by(usize::from(Self::STRIDE.get()) * 2))
-		{
-			Some(out)
-		}
-		else { None }
+	pub fn parse_parity_data(&self, parity_data: &[u8]) -> Option<CtdbParityData> {
+		CtdbParityData::new(self, parity_data)
 	}
 
 	#[must_use]
