@@ -165,6 +165,21 @@ impl CtdbLookup {
 	}
 
 	#[must_use]
+	/// # Confidence by Syndrome.
+	///
+	/// Return the total confidence across all entries matching a given
+	/// syndrome.
+	pub fn syndrome_confidence(&self, syndrome: &[u16]) -> Option<NonZeroU16> {
+		let mut confidence = 0_u16;
+		for e in self.entries() {
+			if e.parity_settings().syndrome() == syndrome {
+				confidence = confidence.saturating_add(e.confidence().get());
+			}
+		}
+		NonZeroU16::new(confidence)
+	}
+
+	#[must_use]
 	/// # Track Checksums.
 	///
 	/// Return a vector — indexed by track number (`n-1`) — of the combined
@@ -380,7 +395,7 @@ impl CtdbLookupEntry {
 
 
 #[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
-#[derive(Debug, Clone, Eq, PartialEq)]
+#[derive(Debug, Clone, Eq, Ord, PartialEq, PartialOrd)]
 /// # CUETools Parity Data.
 ///
 /// This struct holds parity data downloaded from the
@@ -466,7 +481,7 @@ impl CtdbParityData {
 
 
 #[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+#[derive(Debug, Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 /// # CUETools Parity Settings.
 ///
 /// This struct holds the parity size, stride, and syndrome data for a single
@@ -570,6 +585,40 @@ impl CtdbParitySettings {
 			Self::Npar16(v) => v.as_slice(),
 		}
 	}
+}
+
+
+
+/// # Helper: Slice PartialEq.
+macro_rules! eq_slice {
+	( $ty:ty, $other:ty, $as:ident ) => (
+		impl PartialEq<$other> for $ty {
+			#[inline]
+			fn eq(&self, other: &$other) -> bool { self.$as() == other }
+		}
+		impl PartialEq<$ty> for $other {
+			#[inline]
+			fn eq(&self, other: &$ty) -> bool { other.$as() == self }
+		}
+		impl PartialEq<&$other> for $ty {
+			#[inline]
+			fn eq(&self, other: &&$other) -> bool { self.$as() == *other }
+		}
+		impl PartialEq<$ty> for &$other {
+			#[inline]
+			fn eq(&self, other: &$ty) -> bool { other.$as() == *self }
+		}
+	);
+	( $( $ty:ty, $as:ident, )+ ) => (
+		$(
+			eq_slice! { $ty, [u16],    $as }
+			eq_slice! { $ty, Vec<u16>, $as }
+		)+
+	);
+}
+eq_slice! {
+	CtdbParityData,     as_slice,
+	CtdbParitySettings, syndrome,
 }
 
 
@@ -1263,6 +1312,44 @@ mod tests {
 		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_none());
 		data16.push(last);
 		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
+	}
+
+	#[test]
+	fn t_syndrome_confidence() {
+		let xml = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skel/ctdb.xml");
+		let xml = std::fs::read_to_string(&xml).expect("Unable to read CTDB XML.");
+
+		let toc = Toc::from_cdtoc("F+96+4173+8BDF+C8C7+11443+15E6B+192F6+1DB52+21D82+26CD7+2B227+3084B+35C25+39A3F+3D63F+449EF+4E4AB").expect("Invalid TOC");
+		let lookup = CtdbLookup::from_xml(&xml, &toc).expect("Failed to parse lookup.");
+		let entries = lookup.entries();
+
+		// The first entry has a bunch of matches.
+		assert_eq!(
+			entries[0].confidence(),
+			NonZeroU16::new(322).unwrap(),
+		);
+		assert_eq!(
+			entries[0].parity_settings(),
+			CtdbParitySettings::Npar16([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128]),
+		);
+		assert_eq!(
+			NonZeroU16::new(342),
+			lookup.syndrome_confidence(entries[0].parity_settings().syndrome()),
+		);
+
+		// The second entry shouldn't have any matches other than itself.
+		assert_eq!(
+			entries[1].confidence(),
+			NonZeroU16::new(3).unwrap(),
+		);
+		assert_eq!(
+			entries[1].parity_settings(),
+			CtdbParitySettings::Npar8([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306]),
+		);
+		assert_eq!(
+			Some(entries[1].confidence()),
+			lookup.syndrome_confidence(entries[1].parity_settings().syndrome()),
+		);
 	}
 
 	#[test]

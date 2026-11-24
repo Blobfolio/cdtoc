@@ -7,12 +7,15 @@
 
 * `CtdbLookup::into_entries`
 * `CtdbLookup::single_track_checksums`
+* `CtdbLookup::syndrome_confidence`
 * `CtdbLookupEntry::disc_checksum`
 * `CtdbLookupEntry::has_parity_data`
 * `CtdbParityData`
 * `CtdbParitySettings::parity_data_len`
 * `CtdbParitySettings::parse_parity_data`
 * `CtdbParitySyndrome` (type alias)
+* impl `Eq`/`PartialEq<[u16]>` for `CtdbParitySettings`
+* impl `Ord`/`PartialOrd` for `CtdbParitySettings`
 
 ### Changed
 
