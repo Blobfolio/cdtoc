@@ -5,6 +5,7 @@
 
 ### New
 
+* `CtdbLookup::into_entries`
 * `CtdbLookup::single_track_checksums`
 * `CtdbLookupEntry::disc_checksum`
 * `CtdbLookupEntry::has_parity_data`

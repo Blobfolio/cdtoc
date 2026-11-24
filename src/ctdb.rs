@@ -112,6 +112,12 @@ impl CtdbLookup {
 		if entries.is_empty() { Err(TocError::CtdbLookup) }
 		else { Ok(Self { entries }) }
 	}
+
+	#[must_use]
+	/// # Into Entries.
+	///
+	/// Consume `self`, returning the inner entries.
+	pub fn into_entries(self) -> Vec<CtdbLookupEntry> { self.entries }
 }
 
 impl CtdbLookup {
