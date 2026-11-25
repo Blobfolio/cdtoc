@@ -14,6 +14,7 @@
 * `CtdbParitySettings::parity_data_len`
 * `CtdbParitySettings::parse_parity_data`
 * `CtdbParitySyndrome` (type alias)
+* `TrackNumSet`
 * impl `Eq`/`PartialEq<[u16]>` for `CtdbParitySettings`
 * impl `Ord`/`PartialOrd` for `CtdbParitySettings`
 
@@ -29,7 +30,7 @@
 
 ### Removed
 
-* `CtdbLookupEntry::album_checksum` (use `CtdbLookupEntry::disc_checksum`)
+* `CtdbLookupEntry::album_checksum` (use `CtdbLookupEntry::disc_checksum` instead)
 * `CtdbParitySettingsSized`
 
 
