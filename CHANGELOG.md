@@ -1,7 +1,7 @@
 # Changelog
 
 
-## [0.16.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.16.0) - TBD
+## [0.16.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.16.0) - 2026-11-28
 
 ### New
 
