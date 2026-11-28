@@ -17,10 +17,25 @@ use std::{
 	num::{
 		NonZeroU16,
 		NonZeroU8,
+		NonZeroUsize,
 	},
 };
 
 
+
+#[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
+/// # Raw CTDB Parity Data.
+///
+/// The raw parity data downloaded from [`CtdbLookupEntry::parity_data_url`],
+/// reformatted as little endian `u16` samples.
+pub type CtdbRawParityData<const N: usize> = Box<[u16; N]>;
+
+#[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
+/// # CTDB Parity Syndrome.
+///
+/// This serves as a sort of fingerprint for parity data. Values are little
+/// endian.
+pub type CtdbParitySyndrome<const N: usize> = [u16; N];
 
 #[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
 /// # CTDB Track Checksums.
@@ -97,6 +112,12 @@ impl CtdbLookup {
 		if entries.is_empty() { Err(TocError::CtdbLookup) }
 		else { Ok(Self { entries }) }
 	}
+
+	#[must_use]
+	/// # Into Entries.
+	///
+	/// Consume `self`, returning the inner entries.
+	pub fn into_entries(self) -> Vec<CtdbLookupEntry> { self.entries }
 }
 
 impl CtdbLookup {
@@ -107,12 +128,67 @@ impl CtdbLookup {
 	pub const fn entries(&self) -> &[CtdbLookupEntry] { self.entries.as_slice() }
 
 	#[must_use]
+	/// # (Single) Track Checksums.
+	///
+	/// Return the combined `checksum => confidence` pairs found across all
+	/// entries for a given track, or `None` if the track is HTOA or out of
+	/// range.
+	///
+	/// If you need this data for all tracks, use [`CtdbLookup::track_checksums`]
+	/// instead.
+	pub fn single_track_checksums(&self, track: u8) -> Option<CtdbTrackChecksums> {
+		use std::collections::btree_map::Entry;
+
+		// This shouldn't be reachable.
+		let entries = self.entries();
+		if entries.is_empty() {
+			std::hint::cold_path();
+			return None;
+		}
+
+		let mut out = CtdbTrackChecksums::new();
+		for e in self.entries() {
+			let Some(chk) = e.track_checksum(track) else { continue; };
+			let confidence = e.confidence();
+			match out.entry(chk) {
+				Entry::Vacant(e) => { e.insert(confidence); },
+				Entry::Occupied(mut e) => {
+					let e = e.get_mut();
+					*e = e.saturating_add(confidence.get());
+				},
+			}
+		}
+
+		// Done!
+		if out.is_empty() { None }
+		else { Some(out) }
+	}
+
+	#[must_use]
+	/// # Confidence by Syndrome.
+	///
+	/// Return the total confidence across all entries matching a given
+	/// syndrome.
+	pub fn syndrome_confidence(&self, syndrome: &[u16]) -> Option<NonZeroU16> {
+		let mut confidence = 0_u16;
+		for e in self.entries() {
+			if e.parity_settings().syndrome() == syndrome {
+				confidence = confidence.saturating_add(e.confidence().get());
+			}
+		}
+		NonZeroU16::new(confidence)
+	}
+
+	#[must_use]
 	/// # Track Checksums.
 	///
 	/// Return a vector — indexed by track number (`n-1`) — of the combined
 	/// `checksum => confidence` pairs found across all entries.
 	///
 	/// This method is an infallible alternative to [`Toc::ctdb_parse_checksums`].
+	///
+	/// If you only need this data for a specific track, use
+	/// [`CtdbLookup::single_track_checksums`] instead.
 	pub fn track_checksums(&self) -> Vec<CtdbTrackChecksums> {
 		use std::collections::btree_map::Entry;
 
@@ -173,7 +249,7 @@ pub struct CtdbLookupEntry {
 	///
 	/// The cumulative CRC32 of the entire album, equivalent to all the track
 	/// CRCs added together.
-	album_checksum: u32,
+	disc_checksum: u32,
 
 	/// # Track CRCs.
 	///
@@ -198,7 +274,7 @@ impl CtdbLookupEntry {
 		let mut npar = None;
 		let mut stride = None;
 		let mut syndrome = None;
-		let mut album_checksum = None;
+		let mut disc_checksum = None;
 		let mut track_checksums = Vec::with_capacity(toc.audio_len());
 
 		// Run through the pairs.
@@ -210,7 +286,7 @@ impl CtdbLookupEntry {
 				"npar" => { npar = v.parse::<NonZeroU8>().ok(); },
 				"stride" => { stride = v.parse::<NonZeroU16>().ok(); },
 				"syndrome" => { syndrome.replace(v); },
-				"crc32" => { album_checksum = u32::htou(v.as_bytes()); },
+				"crc32" => { disc_checksum = u32::htou(v.as_bytes()); },
 				"trackcrcs" => {
 					for v in v.split_ascii_whitespace() {
 						let v = u32::htou(v.as_bytes())?;
@@ -224,13 +300,13 @@ impl CtdbLookupEntry {
 
 		// We should have everything by this point.
 		if track_checksums.len() != toc.audio_len() { return None; }
+		if stride != Some(CtdbParitySettings::STRIDE) { return None; }
 		let id = id?;
 		let confidence = confidence?;
 		let npar = npar?;
-		let stride = stride?;
 		let syndrome = syndrome?;
-		let parity_settings = CtdbParitySettings::new(npar, stride, syndrome)?;
-		let album_checksum = album_checksum?;
+		let parity_settings = CtdbParitySettings::new(npar, syndrome)?;
+		let disc_checksum = disc_checksum?;
 
 		// Done!
 		Some(Self {
@@ -238,7 +314,7 @@ impl CtdbLookupEntry {
 			confidence,
 			has_parity,
 			parity_settings,
-			album_checksum,
+			disc_checksum,
 			track_checksums,
 		})
 	}
@@ -246,16 +322,24 @@ impl CtdbLookupEntry {
 
 impl CtdbLookupEntry {
 	#[must_use]
-	/// # Album Checksum.
-	///
-	/// Return the CRC32 checksum corresponding to the entire album.
-	pub const fn album_checksum(&self) -> u32 { self.album_checksum }
-
-	#[must_use]
 	/// # Confidence.
 	///
 	/// Return the "confidence" associated with this entry's checksums.
 	pub const fn confidence(&self) -> NonZeroU16 { self.confidence }
+
+	#[must_use]
+	/// # Album Checksum.
+	///
+	/// Return the CRC32 checksum corresponding to the entire album.
+	pub const fn disc_checksum(&self) -> u32 { self.disc_checksum }
+
+	#[must_use]
+	/// # Has Parity Data URL?
+	///
+	/// Returns `true` if the entry has an associated parity data URL.
+	///
+	/// See also [`CtdbLookupEntry::parity_data_url`].
+	pub const fn has_parity_data(&self) -> bool { self.has_parity }
 
 	#[must_use]
 	/// # Entry ID.
@@ -270,6 +354,8 @@ impl CtdbLookupEntry {
 	///
 	/// Note that while many entries can share the same checksums/syndrome,
 	/// the data will only be attached to one of them.
+	///
+	/// See also [`CtdbLookupEntry::has_parity_data`].
 	pub fn parity_data_url(&self) -> Option<String> {
 		if self.has_parity { Some(format!("http://p.cuetools.net/{}", self.id())) }
 		else { None }
@@ -309,56 +395,139 @@ impl CtdbLookupEntry {
 
 
 #[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+#[derive(Debug, Clone, Eq, Ord, PartialEq, PartialOrd)]
+/// # CUETools Parity Data.
+///
+/// This struct holds parity data downloaded from the
+/// [CUETools Database](https://cue.tools/wiki/CUETools_Database). Instances
+/// are created by [CtdbParitySettings::parse_parity_data].
+///
+/// Note that only records with "npar" values of 8 and 16, and "stride" of
+/// 5880 are supported. (It's unclear if any other values are actually used?)
+pub enum CtdbParityData {
+	/// # Parity Size: 8.
+	///
+	/// This is used for records with eight symbols.
+	Npar8(CtdbRawParityData<{(CtdbParitySettings::STRIDE.get() as usize) * 8 * 2}>),
+
+	/// # Parity Size: 16.
+	///
+	/// This is used for records with sixteen symbols.
+	Npar16(CtdbRawParityData<{(CtdbParitySettings::STRIDE.get() as usize) * 16 * 2}>),
+}
+
+impl CtdbParityData {
+	#[must_use]
+	/// # Parse Parity Data.
+	///
+	/// Verify the length and syndrome of the [raw parity data](CtdbLookupEntry::parity_data_url),
+	/// returning it in the appropriate format — little endian `u16` — if
+	/// valid.
+	fn new(settings: &CtdbParitySettings, raw: &[u8]) -> Option<Self> {
+		/// # Verify and Convert.
+		fn verify_and_convert<const NPAR: usize, const DATA: usize>(
+			syndrome: &[u16; NPAR],
+			raw: &[u8]
+		) -> Option<Box<[u16; DATA]>> {
+			const {
+				assert!(NPAR == 8 || NPAR == 16, "BUG: npar must be 8 or 16.");
+				assert!(DATA == NPAR * 5880 * 2, "BUG: invalid parity length for npar.");
+			}
+
+			// Group by pair and make sure the length matches what we're
+			// expecting.
+			let pairs = raw.as_chunks::<2>();
+			if pairs.0.len() != DATA || ! pairs.1.is_empty() {
+				return None;
+			}
+
+			// Optimistically build the output.
+			let out: Box<[u16; DATA]> = pairs.0
+				.iter()
+				.copied()
+				.map(u16::from_le_bytes)
+				.collect::<Vec<u16>>()
+				.try_into()
+				.ok()?;
+
+			// Return it if the syndrome matches!
+			if syndrome.iter().copied()
+				.eq(out.iter().copied().step_by(usize::from(CtdbParitySettings::STRIDE.get()) * 2))
+			{
+				Some(out)
+			}
+			else { None }
+		}
+
+		match settings {
+			CtdbParitySettings::Npar8(v) => verify_and_convert(v, raw).map(Self::Npar8),
+			CtdbParitySettings::Npar16(v) => verify_and_convert(v, raw).map(Self::Npar16),
+		}
+	}
+
+	#[must_use]
+	/// # As Slice.
+	///
+	/// Return the parity data as a slice. If you need an array representation
+	/// instead, destructure `self`.
+	pub const fn as_slice(&self) -> &[u16] {
+		match self {
+			Self::Npar8(v) => v.as_slice(),
+			Self::Npar16(v) => v.as_slice(),
+		}
+	}
+}
+
+
+
+#[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
+#[derive(Debug, Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 /// # CUETools Parity Settings.
 ///
 /// This struct holds the parity size, stride, and syndrome data for a single
 /// [CUETools Database](https://cue.tools/wiki/CUETools_Database) lookup entry.
 ///
-/// Note that only records with "npar" values of 8 and 16 are supported. (It's
-/// unclear if other sizes are even used?)
+/// Instances are returned by [`CtdbLookupEntry::parity_settings`].
+///
+/// Note that only records with "npar" values of 8 and 16, and "stride" of
+/// 5880 are supported. (It's unclear if any other values are actually used.)
 pub enum CtdbParitySettings {
 	/// # Parity Size: 8.
 	///
 	/// This is used for `[u16; 8]` syndromes.
-	Npar8(CtdbParitySettingsSized<8>),
+	Npar8(CtdbParitySyndrome<8>),
 
 	/// # Parity Size: 16.
 	///
 	/// This is used for `[u16; 16]` syndromes.
-	Npar16(CtdbParitySettingsSized<16>),
+	Npar16(CtdbParitySyndrome<16>),
 }
 
 impl CtdbParitySettings {
+	/// # Stride.
+	///
+	/// The parity stride is always ten sectors worth of samples, `5880`.
+	pub const STRIDE: NonZeroU16 = NonZeroU16::new(5880).unwrap();
+
 	#[must_use]
 	/// # New.
 	///
 	/// This method decodes the base64-encoded syndrome label, returning a new
 	/// instance if valid.
-	const fn new(
-		npar: NonZeroU8,
-		stride: NonZeroU16,
-		syndrome: &str,
-	) -> Option<Self> {
+	const fn new(npar: NonZeroU8, syndrome: &str) -> Option<Self> {
 		// Eight.
 		if npar.get() == 8 {
-			if let Some(syndrome) = CtdbParitySettingsSized::<8>::decode_syndrome(syndrome) {
-				return Some(Self::Npar8(CtdbParitySettingsSized {
-					stride,
-					syndrome,
-				}));
+			if let Some(syndrome) = decode_syndrome8(syndrome) {
+				return Some(Self::Npar8(syndrome));
 			}
 		}
 
 		// Sixteen.
 		else if
 			npar.get() == 16 &&
-			let Some(syndrome) = CtdbParitySettingsSized::<16>::decode_syndrome(syndrome)
+			let Some(syndrome) = decode_syndrome16(syndrome)
 		{
-			return Some(Self::Npar16(CtdbParitySettingsSized {
-				stride,
-				syndrome,
-			}));
+			return Some(Self::Npar16(syndrome));
 		}
 
 		// Dunno!
@@ -379,14 +548,28 @@ impl CtdbParitySettings {
 	}
 
 	#[must_use]
-	/// # Parity Stride.
+	/// # Parity Data Length.
 	///
-	/// Return the parity stride, usually `5880`.
-	pub const fn stride(&self) -> NonZeroU16 {
+	/// Return the expected length of the raw parity data corresponding to
+	/// these settings.
+	///
+	/// This will either be `188_160` or `376_320` bytes depending on the
+	/// number of symbols.
+	pub const fn parity_data_len(self) -> NonZeroUsize {
 		match self {
-			Self::Npar8(v) => v.stride(),
-			Self::Npar16(v) => v.stride(),
+			Self::Npar8(_) =>  const { NonZeroUsize::new((Self::STRIDE.get() as usize) * 8 * 4).unwrap() },
+			Self::Npar16(_) => const { NonZeroUsize::new((Self::STRIDE.get() as usize) * 16 * 4).unwrap() },
 		}
+	}
+
+	#[must_use]
+	/// # Parse Parity Data.
+	///
+	/// Verify the length and syndrome of the [raw parity data](CtdbLookupEntry::parity_data_url),
+	/// returning it in the appropriate format — little endian `u16` — if
+	/// valid.
+	pub fn parse_parity_data(&self, parity_data: &[u8]) -> Option<CtdbParityData> {
+		CtdbParityData::new(self, parity_data)
 	}
 
 	#[must_use]
@@ -395,185 +578,47 @@ impl CtdbParitySettings {
 	/// Return the syndrome as a slice of little endian `u16` symbols.
 	///
 	/// The length will always match `self.npar()`. If you need an array
-	/// representation instead, destructure the enum and call `syndrome()` on
-	/// the inner value.
+	/// representation instead, destructure `self`.
 	pub const fn syndrome(&self) -> &[u16] {
 		match self {
-			Self::Npar8(v) => v.syndrome.as_slice(),
-			Self::Npar16(v) => v.syndrome.as_slice(),
+			Self::Npar8(v) => v.as_slice(),
+			Self::Npar16(v) => v.as_slice(),
 		}
 	}
 }
 
 
 
-#[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-/// # CUETools Parity Settings (Sized).
-///
-/// This holds the size-specific data embedded by the variants of the
-/// [`CtdbParitySettings`] enum.
-pub struct CtdbParitySettingsSized<const N: usize> {
-	/// # Stride.
-	stride: NonZeroU16,
-
-	/// # Syndrome.
-	syndrome: [u16; N],
-}
-
-impl<const N: usize> CtdbParitySettingsSized<N> {
-	#[expect(clippy::cast_possible_truncation, reason = "False positive.")]
-	#[must_use]
-	/// # Parity Size.
-	///
-	/// Return the number of parity symbols, either eight or sixteen.
-	pub const fn npar() -> NonZeroU8 {
-		const {
-			assert!(N == 8 || N == 16, "BUG: parity size must be 8 or 16.");
+/// # Helper: Slice PartialEq.
+macro_rules! eq_slice {
+	( $ty:ty, $other:ty, $as:ident ) => (
+		impl PartialEq<$other> for $ty {
+			#[inline]
+			fn eq(&self, other: &$other) -> bool { self.$as() == other }
 		}
-
-		const { NonZeroU8::new(N as u8).unwrap() }
-	}
-
-	#[must_use]
-	/// # Parity Stride.
-	///
-	/// Return the parity stride, usually `5880`.
-	pub const fn stride(&self) -> NonZeroU16 { self.stride }
-
-	#[must_use]
-	/// # Syndrome.
-	///
-	/// Return the syndrome as an array of little endian `u16` symbols.
-	pub const fn syndrome(&self) -> [u16; N] { self.syndrome }
+		impl PartialEq<$ty> for $other {
+			#[inline]
+			fn eq(&self, other: &$ty) -> bool { other.$as() == self }
+		}
+		impl PartialEq<&$other> for $ty {
+			#[inline]
+			fn eq(&self, other: &&$other) -> bool { self.$as() == *other }
+		}
+		impl PartialEq<$ty> for &$other {
+			#[inline]
+			fn eq(&self, other: &$ty) -> bool { other.$as() == *self }
+		}
+	);
+	( $( $ty:ty, $as:ident, )+ ) => (
+		$(
+			eq_slice! { $ty, [u16],    $as }
+			eq_slice! { $ty, Vec<u16>, $as }
+		)+
+	);
 }
-
-impl CtdbParitySettingsSized<8> {
-	/// # Syndrome From Base64.
-	///
-	/// The XML representation uses the standard base64 alphabet, so decoding
-	/// is straightforward, and because the sizing is fixed, we can be explicit
-	/// with it.
-	const fn decode_syndrome(raw: &str) -> Option<[u16; 8]> {
-		let [ raw @ .., b'=', b'=' ] = raw.as_bytes() else { return None; };
-		let Some(raw) = raw.as_array::<22>() else { return None; };
-		let Some(raw) = unmap_syndrome_base64(raw) else { return None; };
-
-		Some([
-			u16::from_le_bytes([
-				((raw[0] & 0b0011_1111) << 2) | (raw[1] >> 4),
-				((raw[1] & 0b0000_1111) << 4) | (raw[2] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[2] & 0b0000_0011) << 6) | raw[3] & 0b0011_1111,
-				((raw[4] & 0b0011_1111) << 2) | (raw[5] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[5] & 0b0000_1111) << 4) | (raw[6] >> 2),
-				((raw[6] & 0b0000_0011) << 6) | raw[7] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[8] & 0b0011_1111) << 2) | (raw[9] >> 4),
-				((raw[9] & 0b0000_1111) << 4) | (raw[10] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[10] & 0b0000_0011) << 6) | raw[11] & 0b0011_1111,
-				((raw[12] & 0b0011_1111) << 2) | (raw[13] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[13] & 0b0000_1111) << 4) | (raw[14] >> 2),
-				((raw[14] & 0b0000_0011) << 6) | raw[15] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[16] & 0b0011_1111) << 2) | (raw[17] >> 4),
-				((raw[17] & 0b0000_1111) << 4) | (raw[18] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[18] & 0b0000_0011) << 6) | raw[19] & 0b0011_1111,
-				((raw[20] & 0b0011_1111) << 2) | (raw[21] >> 4),
-			]),
-		])
-	}
-}
-
-impl CtdbParitySettingsSized<16> {
-	/// # Syndrome From Base64.
-	///
-	/// The XML representation uses the standard base64 alphabet, so decoding
-	/// is straightforward, and because the sizing is fixed, we can be explicit
-	/// with it.
-	const fn decode_syndrome(raw: &str) -> Option<[u16; 16]> {
-		let [ raw @ .., b'=' ] = raw.as_bytes() else { return None; };
-		let Some(raw) = raw.as_array::<43>() else { return None; };
-		let Some(raw) = unmap_syndrome_base64(raw) else { return None; };
-
-		Some([
-			u16::from_le_bytes([
-				((raw[0] & 0b0011_1111) << 2) | (raw[1] >> 4),
-				((raw[1] & 0b0000_1111) << 4) | (raw[2] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[2] & 0b0000_0011) << 6) | raw[3] & 0b0011_1111,
-				((raw[4] & 0b0011_1111) << 2) | (raw[5] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[5] & 0b0000_1111) << 4) | (raw[6] >> 2),
-				((raw[6] & 0b0000_0011) << 6) | raw[7] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[8] & 0b0011_1111) << 2) | (raw[9] >> 4),
-				((raw[9] & 0b0000_1111) << 4) | (raw[10] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[10] & 0b0000_0011) << 6) | raw[11] & 0b0011_1111,
-				((raw[12] & 0b0011_1111) << 2) | (raw[13] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[13] & 0b0000_1111) << 4) | (raw[14] >> 2),
-				((raw[14] & 0b0000_0011) << 6) | raw[15] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[16] & 0b0011_1111) << 2) | (raw[17] >> 4),
-				((raw[17] & 0b0000_1111) << 4) | (raw[18] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[18] & 0b0000_0011) << 6) | raw[19] & 0b0011_1111,
-				((raw[20] & 0b0011_1111) << 2) | (raw[21] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[21] & 0b0000_1111) << 4) | (raw[22] >> 2),
-				((raw[22] & 0b0000_0011) << 6) | raw[23] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[24] & 0b0011_1111) << 2) | (raw[25] >> 4),
-				((raw[25] & 0b0000_1111) << 4) | (raw[26] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[26] & 0b0000_0011) << 6) | raw[27] & 0b0011_1111,
-				((raw[28] & 0b0011_1111) << 2) | (raw[29] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[29] & 0b0000_1111) << 4) | (raw[30] >> 2),
-				((raw[30] & 0b0000_0011) << 6) | raw[31] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[32] & 0b0011_1111) << 2) | (raw[33] >> 4),
-				((raw[33] & 0b0000_1111) << 4) | (raw[34] >> 2),
-			]),
-			u16::from_le_bytes([
-				((raw[34] & 0b0000_0011) << 6) | raw[35] & 0b0011_1111,
-				((raw[36] & 0b0011_1111) << 2) | (raw[37] >> 4),
-			]),
-			u16::from_le_bytes([
-				((raw[37] & 0b0000_1111) << 4) | (raw[38] >> 2),
-				((raw[38] & 0b0000_0011) << 6) | raw[39] & 0b0011_1111,
-			]),
-			u16::from_le_bytes([
-				((raw[40] & 0b0011_1111) << 2) | (raw[41] >> 4),
-				((raw[41] & 0b0000_1111) << 4) | (raw[42] >> 2),
-			]),
-		])
-	}
+eq_slice! {
+	CtdbParityData,     as_slice,
+	CtdbParitySettings, syndrome,
 }
 
 
@@ -743,6 +788,132 @@ impl Toc {
 
 
 #[must_use]
+/// # Syndrome (8) From Base64.
+///
+/// The XML representation uses the standard base64 alphabet, so decoding
+/// is straightforward, and because the sizing is fixed, we can be explicit
+/// with it.
+const fn decode_syndrome8(raw: &str) -> Option<CtdbParitySyndrome<8>> {
+	let [ raw @ .., b'=', b'=' ] = raw.as_bytes() else { return None; };
+	let Some(raw) = raw.as_array::<22>() else { return None; };
+	let Some(raw) = unmap_syndrome_base64(raw) else { return None; };
+
+	Some([
+		u16::from_le_bytes([
+			((raw[0] & 0b0011_1111) << 2) | (raw[1] >> 4),
+			((raw[1] & 0b0000_1111) << 4) | (raw[2] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[2] & 0b0000_0011) << 6) | raw[3] & 0b0011_1111,
+			((raw[4] & 0b0011_1111) << 2) | (raw[5] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[5] & 0b0000_1111) << 4) | (raw[6] >> 2),
+			((raw[6] & 0b0000_0011) << 6) | raw[7] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[8] & 0b0011_1111) << 2) | (raw[9] >> 4),
+			((raw[9] & 0b0000_1111) << 4) | (raw[10] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[10] & 0b0000_0011) << 6) | raw[11] & 0b0011_1111,
+			((raw[12] & 0b0011_1111) << 2) | (raw[13] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[13] & 0b0000_1111) << 4) | (raw[14] >> 2),
+			((raw[14] & 0b0000_0011) << 6) | raw[15] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[16] & 0b0011_1111) << 2) | (raw[17] >> 4),
+			((raw[17] & 0b0000_1111) << 4) | (raw[18] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[18] & 0b0000_0011) << 6) | raw[19] & 0b0011_1111,
+			((raw[20] & 0b0011_1111) << 2) | (raw[21] >> 4),
+		]),
+	])
+}
+
+#[must_use]
+/// # Syndrome (16) From Base64.
+///
+/// The XML representation uses the standard base64 alphabet, so decoding
+/// is straightforward, and because the sizing is fixed, we can be explicit
+/// with it.
+const fn decode_syndrome16(raw: &str) -> Option<CtdbParitySyndrome<16>> {
+	let [ raw @ .., b'=' ] = raw.as_bytes() else { return None; };
+	let Some(raw) = raw.as_array::<43>() else { return None; };
+	let Some(raw) = unmap_syndrome_base64(raw) else { return None; };
+
+	Some([
+		u16::from_le_bytes([
+			((raw[0] & 0b0011_1111) << 2) | (raw[1] >> 4),
+			((raw[1] & 0b0000_1111) << 4) | (raw[2] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[2] & 0b0000_0011) << 6) | raw[3] & 0b0011_1111,
+			((raw[4] & 0b0011_1111) << 2) | (raw[5] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[5] & 0b0000_1111) << 4) | (raw[6] >> 2),
+			((raw[6] & 0b0000_0011) << 6) | raw[7] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[8] & 0b0011_1111) << 2) | (raw[9] >> 4),
+			((raw[9] & 0b0000_1111) << 4) | (raw[10] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[10] & 0b0000_0011) << 6) | raw[11] & 0b0011_1111,
+			((raw[12] & 0b0011_1111) << 2) | (raw[13] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[13] & 0b0000_1111) << 4) | (raw[14] >> 2),
+			((raw[14] & 0b0000_0011) << 6) | raw[15] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[16] & 0b0011_1111) << 2) | (raw[17] >> 4),
+			((raw[17] & 0b0000_1111) << 4) | (raw[18] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[18] & 0b0000_0011) << 6) | raw[19] & 0b0011_1111,
+			((raw[20] & 0b0011_1111) << 2) | (raw[21] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[21] & 0b0000_1111) << 4) | (raw[22] >> 2),
+			((raw[22] & 0b0000_0011) << 6) | raw[23] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[24] & 0b0011_1111) << 2) | (raw[25] >> 4),
+			((raw[25] & 0b0000_1111) << 4) | (raw[26] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[26] & 0b0000_0011) << 6) | raw[27] & 0b0011_1111,
+			((raw[28] & 0b0011_1111) << 2) | (raw[29] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[29] & 0b0000_1111) << 4) | (raw[30] >> 2),
+			((raw[30] & 0b0000_0011) << 6) | raw[31] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[32] & 0b0011_1111) << 2) | (raw[33] >> 4),
+			((raw[33] & 0b0000_1111) << 4) | (raw[34] >> 2),
+		]),
+		u16::from_le_bytes([
+			((raw[34] & 0b0000_0011) << 6) | raw[35] & 0b0011_1111,
+			((raw[36] & 0b0011_1111) << 2) | (raw[37] >> 4),
+		]),
+		u16::from_le_bytes([
+			((raw[37] & 0b0000_1111) << 4) | (raw[38] >> 2),
+			((raw[38] & 0b0000_0011) << 6) | raw[39] & 0b0011_1111,
+		]),
+		u16::from_le_bytes([
+			((raw[40] & 0b0011_1111) << 2) | (raw[41] >> 4),
+			((raw[41] & 0b0000_1111) << 4) | (raw[42] >> 2),
+		]),
+	])
+}
+
+#[must_use]
 /// # Unamp Syndrome Base64.
 ///
 /// This method unmaps the values in a (standard alphabet) base64-encoded array
@@ -771,6 +942,8 @@ const fn unmap_syndrome_base64<const N: usize>(enc: &[u8; N]) -> Option<[u8; N]>
 /// This method compares the `"toc"` from a CTDB lookup entry with the
 /// reference [`Toc`], returning true if all the audio tracks have the expected
 /// length.
+///
+/// (Whole-album offset and data track differences are allowed.)
 fn verify_toc_loose(raw: &str, toc: &Toc) -> bool {
 	/// # Audio or Data Track Position.
 	enum AudioOrData {
@@ -1021,7 +1194,7 @@ mod tests {
 		let toc = Toc::from_cdtoc("F+96+4173+8BDF+C8C7+11443+15E6B+192F6+1DB52+21D82+26CD7+2B227+3084B+35C25+39A3F+3D63F+449EF+4E4AB").expect("Invalid TOC");
 		let xml = r#"
 		<entry confidence="322" crc32="b4d23c4c" hasparity="http://p.cuetools.net/66312" id="66312" npar="16" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti83FUPPUo4BoWh0Kypqj+EOM=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
-		<entry confidence="3" crc32="b4d23c4c" hasparity="http://p.cuetools.net/290640" id="290640" npar="8" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti8w==" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:269521" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
+		<entry confidence="3" crc32="b4d23c4c" id="290640" npar="8" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti8w==" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:269521" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
 		"#;
 		let lookup = CtdbLookup::from_xml(xml, &toc).expect("Failed to parse lookup.");
 		let entries = lookup.entries();
@@ -1029,7 +1202,7 @@ mod tests {
 
 		// First entry.
 		assert_eq!(
-			entries[0].album_checksum(),
+			entries[0].disc_checksum(),
 			3_033_676_876,
 		);
 		assert_eq!(
@@ -1042,11 +1215,9 @@ mod tests {
 		);
 		assert_eq!(
 			entries[0].parity_settings(),
-			CtdbParitySettings::Npar16(CtdbParitySettingsSized {
-				stride: NonZeroU16::new(5880).unwrap(),
-				syndrome: [48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128],
-			}),
+			CtdbParitySettings::Npar16([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128]),
 		);
+		assert!(entries[0].has_parity_data());
 		assert_eq!(
 			entries[0].parity_data_url().as_deref(),
 			Some("http://p.cuetools.net/66312"),
@@ -1058,7 +1229,7 @@ mod tests {
 
 		// Second entry.
 		assert_eq!(
-			entries[1].album_checksum(),
+			entries[1].disc_checksum(),
 			3_033_676_876,
 		);
 		assert_eq!(
@@ -1071,15 +1242,10 @@ mod tests {
 		);
 		assert_eq!(
 			entries[1].parity_settings(),
-			CtdbParitySettings::Npar8(CtdbParitySettingsSized {
-				stride: NonZeroU16::new(5880).unwrap(),
-				syndrome: [48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306],
-			}),
+			CtdbParitySettings::Npar8([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306]),
 		);
-		assert_eq!(
-			entries[1].parity_data_url().as_deref(),
-			Some("http://p.cuetools.net/290640"),
-		);
+		assert!(! entries[1].has_parity_data());
+		assert!(entries[1].parity_data_url().is_none());
 		assert_eq!(
 			entries[1].track_checksums(),
 			CRCS,
@@ -1095,6 +1261,95 @@ mod tests {
 			);
 		}
 		assert!(entries[1].track_checksum(16).is_none());
+
+		// Single checksum should combine the confidences.
+		let checksums = lookup.single_track_checksums(1)
+			.expect("Expected checksums!");
+		assert_eq!(checksums.len(), 1);
+		assert_eq!(
+			checksums.first_key_value().map(|(k, v)| (*k, *v)),
+			Some((0x4c6d94b1_u32, NonZeroU16::new(325).unwrap())),
+		);
+	}
+
+	#[test]
+	fn t_parse_parity_data() {
+		let toc = Toc::from_cdtoc("F+96+4173+8BDF+C8C7+11443+15E6B+192F6+1DB52+21D82+26CD7+2B227+3084B+35C25+39A3F+3D63F+449EF+4E4AB").expect("Invalid TOC");
+		let xml = r#"
+		<entry confidence="322" crc32="b4d23c4c" hasparity="http://p.cuetools.net/66312" id="66312" npar="16" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti83FUPPUo4BoWh0Kypqj+EOM=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
+		<entry confidence="3" crc32="b4d23c4c" hasparity="http://p.cuetools.net/290640" id="290640" npar="8" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti8w==" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:269521" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
+		"#;
+		let lookup = CtdbLookup::from_xml(xml, &toc).expect("Failed to parse lookup.");
+		let entries = lookup.entries();
+		assert_eq!(entries.len(), 2);
+
+		// Parity data, two sizes.
+		let data16 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skel/ctdb-66312.bin");
+		let mut data16 = std::fs::read(&data16).expect("Unable to read ctdb-66312.bin.");
+		let data8 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skel/ctdb-290640.bin");
+		let data8 = std::fs::read(&data8).expect("Unable to read ctdb-290640.bin.");
+
+		// The first entry should match data16.
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
+		assert!(entries[0].parity_settings().parse_parity_data(&data8).is_none());
+
+		// The second entry should match data8.
+		assert!(entries[1].parity_settings().parse_parity_data(&data16).is_none());
+		assert!(entries[1].parity_settings().parse_parity_data(&data8).is_some());
+
+		// Sanity check: if we change a value, the match should break.
+		let first = data16[0];
+		if first == 0 { data16[0] = 1; }
+		else { data16[0] = 0; }
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_none());
+
+		// Back to normal.
+		data16[0] = first;
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
+
+		// Sanity check: if we change the length, the match should break.
+		let last = data16.pop().unwrap();
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_none());
+		data16.push(last);
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
+	}
+
+	#[test]
+	fn t_syndrome_confidence() {
+		let xml = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skel/ctdb.xml");
+		let xml = std::fs::read_to_string(&xml).expect("Unable to read CTDB XML.");
+
+		let toc = Toc::from_cdtoc("F+96+4173+8BDF+C8C7+11443+15E6B+192F6+1DB52+21D82+26CD7+2B227+3084B+35C25+39A3F+3D63F+449EF+4E4AB").expect("Invalid TOC");
+		let lookup = CtdbLookup::from_xml(&xml, &toc).expect("Failed to parse lookup.");
+		let entries = lookup.entries();
+
+		// The first entry has a bunch of matches.
+		assert_eq!(
+			entries[0].confidence(),
+			NonZeroU16::new(322).unwrap(),
+		);
+		assert_eq!(
+			entries[0].parity_settings(),
+			CtdbParitySettings::Npar16([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128]),
+		);
+		assert_eq!(
+			NonZeroU16::new(342),
+			lookup.syndrome_confidence(entries[0].parity_settings().syndrome()),
+		);
+
+		// The second entry shouldn't have any matches other than itself.
+		assert_eq!(
+			entries[1].confidence(),
+			NonZeroU16::new(3).unwrap(),
+		);
+		assert_eq!(
+			entries[1].parity_settings(),
+			CtdbParitySettings::Npar8([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306]),
+		);
+		assert_eq!(
+			Some(entries[1].confidence()),
+			lookup.syndrome_confidence(entries[1].parity_settings().syndrome()),
+		);
 	}
 
 	#[test]

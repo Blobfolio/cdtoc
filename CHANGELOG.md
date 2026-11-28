@@ -1,6 +1,39 @@
 # Changelog
 
 
+## [0.16.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.16.0) - 2026-11-28
+
+### New
+
+* `CtdbLookup::into_entries`
+* `CtdbLookup::single_track_checksums`
+* `CtdbLookup::syndrome_confidence`
+* `CtdbLookupEntry::disc_checksum`
+* `CtdbLookupEntry::has_parity_data`
+* `CtdbParityData`
+* `CtdbParitySettings::parity_data_len`
+* `CtdbParitySettings::parse_parity_data`
+* `CtdbParitySyndrome` (type alias)
+* `TrackNumSet`
+* impl `Eq`/`PartialEq<[u16]>` for `CtdbParitySettings`
+* impl `Ord`/`PartialOrd` for `CtdbParitySettings`
+
+### Changed
+
+* Parity stride is now hardcoded (`5880`)
+* Improved test coverage
+* Miscellaneous code cleanup and lints
+
+### Breaking
+
+* `CtdbParitySettings` variants now store `CtdbParitySyndrome` directly
+
+### Removed
+
+* `CtdbLookupEntry::album_checksum` (use `CtdbLookupEntry::disc_checksum` instead)
+* `CtdbParitySettingsSized`
+
+
 ## [0.15.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.15.0) - 2026-11-19
 
 ### New

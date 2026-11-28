@@ -112,6 +112,7 @@ The optional `serde` crate feature can be enabled to expose de/serialization imp
 
 mod error;
 mod hex;
+mod set;
 mod time;
 mod track;
 #[cfg(feature = "accuraterip")] mod accuraterip;
@@ -122,6 +123,7 @@ mod track;
 #[cfg(feature = "sha1")] mod shab64;
 
 pub use error::TocError;
+pub use set::TrackNumSet;
 pub use time::Duration;
 pub use track::{
 	Track,
@@ -138,8 +140,10 @@ pub use accuraterip::{
 pub use ctdb::{
 	CtdbLookup,
 	CtdbLookupEntry,
+	CtdbParityData,
 	CtdbParitySettings,
-	CtdbParitySettingsSized,
+	CtdbParitySyndrome,
+	CtdbRawParityData,
 	CtdbTrackChecksums,
 };
 #[cfg(feature = "sha1")] pub use shab64::ShaB64;

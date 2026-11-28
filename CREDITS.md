@@ -1,7 +1,7 @@
 # Project Dependencies
     Package:   cdtoc
-    Version:   0.15.0
-    Generated: 2026-11-20 04:47:00 UTC
+    Version:   0.16.0
+    Generated: 2026-11-28 21:15:45 UTC
 
 | Package | Version | Author(s) | License |
 | ---- | ---- | ---- | ---- |
