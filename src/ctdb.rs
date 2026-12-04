@@ -13,6 +13,7 @@ use crate::{
 use dactyl::traits::HexToUnsigned;
 use std::{
 	collections::BTreeMap,
+	fmt,
 	fmt::NumBuffer,
 	num::{
 		NonZeroU16,
@@ -502,6 +503,57 @@ pub enum CtdbParitySettings {
 	/// This is used for `[u16; 16]` syndromes.
 	Npar16(CtdbParitySyndrome<16>),
 }
+
+impl fmt::Display for CtdbParitySettings {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		use std::fmt::Write;
+
+		/// # Base64 Encode (Standard).
+		const fn base64_encode(byte: u8) -> char {
+			debug_assert!(byte < 64, "BUG: base64 encoding byte is not 6-bit!");
+			match byte {
+				0..=25 => (byte + 65) as char,
+				26..=51 => (byte + 71) as char,
+				52..=61 => (byte - 4) as char,
+				62 => '+',
+				63 => '/',
+				_ => unreachable!(), // We control the inputs.
+			}
+		}
+
+		// Process full chunks of three.
+		let bytes = self.syndrome()
+			.iter()
+			.flat_map(|v| v.to_le_bytes())
+			.collect::<Vec<u8>>();
+		let (chunks, rest) = bytes.as_chunks::<3>();
+		for chunk in chunks {
+			f.write_char(base64_encode(chunk[0] >> 2))?;
+			f.write_char(base64_encode(((chunk[0] & 0b0000_0011) << 4) | (chunk[1] >> 4)))?;
+			f.write_char(base64_encode(((chunk[1] & 0b0000_1111) << 2) | (chunk[2] >> 6)))?;
+			f.write_char(base64_encode(chunk[2] & 0b0011_1111))?;
+		}
+
+		// Tackle the rest, if any!
+		match rest.len() {
+			1 => {
+				f.write_char(base64_encode(rest[0] >> 2))?;
+				f.write_char(base64_encode((rest[0] & 0b0000_0011) << 4))?;
+				f.write_str("==")
+			},
+			2 => {
+				f.write_char(base64_encode(rest[0] >> 2))?;
+				f.write_char(base64_encode(((rest[0] & 0b0000_0011) << 4) | (rest[1] >> 4)))?;
+				f.write_char(base64_encode((rest[1] & 0b0000_1111) << 2))?;
+				f.write_char('=')
+			},
+			// Empty.
+			_ => { Ok(()) },
+		}
+	}
+}
+
+
 
 impl CtdbParitySettings {
 	/// # Stride.
@@ -1270,6 +1322,55 @@ mod tests {
 			checksums.first_key_value().map(|(k, v)| (*k, *v)),
 			Some((0x4c6d94b1_u32, NonZeroU16::new(325).unwrap())),
 		);
+	}
+
+	#[test]
+	fn t_syndrome_display() {
+		let toc = Toc::from_cdtoc("F+96+4173+8BDF+C8C7+11443+15E6B+192F6+1DB52+21D82+26CD7+2B227+3084B+35C25+39A3F+3D63F+449EF+4E4AB").expect("Invalid TOC");
+		let xml = r#"
+		<entry confidence="322" crc32="b4d23c4c" hasparity="http://p.cuetools.net/66312" id="66312" npar="16" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti83FUPPUo4BoWh0Kypqj+EOM=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
+		<entry confidence="3" crc32="b4d23c4c" hasparity="http://p.cuetools.net/290640" id="290640" npar="8" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti8w==" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:269521" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
+		<entry confidence="1" crc32="587643ce" id="6341125" npar="16" stride="5880" syndrome="t0qBHaQ0QKb7OuEYw9KDVdzwA7JghLdhYwm4gjPuyKc=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="cca8a7ea d108985c 47b41b7e d08bb6c8 6fa021c3 684c4045 e1e78d38 ffd97252 e47f1b05 c0e50e63 9f78f9c6 d828ec93 8ef36fe9 43fa2bc7 71c6a456"/>
+		<entry confidence="1" crc32="7d0a071d" id="6429741" npar="16" stride="5880" syndrome="lvgDDCDufhN/vUMouKewUhup3xhexqSXJWL8MQAe1h8=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 041c7586 0a931516 aea4c242 d1486c84 ddeb18fc e7e5b2bb a51e7af2 8d95a981"/>
+		<entry confidence="1" crc32="f14028ba" id="6568392" npar="16" stride="5880" syndrome="n8+cxkRYqZ0xsamIoueR1wr3d4syrj1z9h+Z14iWMOg=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 bd133f68 2257c2e5 40eb0a39 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 cf0a945f 480716b5"/>
+		<entry confidence="1" crc32="4409290e" hasparity="http://p.cuetools.net/8245803" id="8245803" npar="8" stride="5880" syndrome="VFPENkYOUNuqAhpO7sKxyw==" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320532" trackcrcs="2d7ec3d7 9a4a3d5b 43008b1a 85b764dc 5925eb09 ec2583b7 1de64618 252cd8ca 80191812 af39effd 294cfd44 4c6391ae 7e12fd1d 017e7e3d ec85884b"/>
+		<entry confidence="1" crc32="a6326677" id="9002716" npar="16" stride="5880" syndrome="A2tbpONfuaJ+v/kcP4QTllmTBc4ustObHdjtQ5mIfHo=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:269521" trackcrcs="dc89c1be 1096fa0a f7067d4d e88ca58d 4e53d096 785cd75e e4518545 4fe8398b c52ff630 c9dcf949 8d11591a 05286ef1 99931c94 ffa6a6d6 b54006d8"/>
+		<entry confidence="1" crc32="7f6ce25d" id="9609857" npar="16" stride="5880" syndrome="Xr3+hCaJF1cAx1ITKsiNv3HlZSgtcejkJVeQk4XwOf8=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="499d2bc4 bd133f68 2257c2e5 c76f2f32 3ebc8d1f 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c c4db42c8 ba0c9f43 0d38d26e 173ed556"/>
+		<entry confidence="1" crc32="7a513c3d" id="10809080" npar="16" stride="5880" syndrome="OUwA3u1bAigAskl8T4nCmDIbOH8L2Ss7Pk4OKgdaK4g=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 761e9d00 bb6b0166 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
+		<entry confidence="1" crc32="7826f1c2" id="11944141" npar="16" stride="5880" syndrome="KbxP/MErqH3QyrFLDdGGzBykVk2M/WAc/BoTcJPGDPY=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 f2598e0d bdf88811"/>
+		<entry confidence="1" crc32="1851bcd6" id="12732263" npar="16" stride="5880" syndrome="HgZ9tYMndEgdKEdJCa+xcY7AWhjThuIZGY/ZFRL3ZE4=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="35801e9e 4bbcc368 7370d2eb 9c0f76b5 20207479 51af6101 6c668345 324f44f7 14a14239 f1f6963f 2efe96bb 6c0dff11 db5fee1e b729296b a7ba7bf8"/>
+		<entry confidence="1" crc32="a23cfd6a" id="12979735" npar="16" stride="5880" syndrome="+nUoPu1CqruaXFI1jH0fzMExYJqc1Z4Fa5quUFNQUU0=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 0f289800 04b5d414 b0f022b0 accb72ec 7c10df7e 85212213 06846dd1 d4765f63 88ca22a9 520e506c fe3690e5 e191d1e1 3b664d57 636c1eec"/>
+		<entry confidence="1" crc32="2cbf9c16" id="13007570" npar="16" stride="5880" syndrome="JyTclG/Y6cTzsHHAB4CGG+B2eh51MK+RHnDtvaS+SMI=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 bd133f68 2257c2e5 e5dfe4a8 0b917fd7 66390444 b2e3c8de cdfadc8d 5e11ca96 a592254b b8a37c29 a3a48572 906643d8 3ec2ad7e f48f826d"/>
+		<entry confidence="1" crc32="c968e9f3" id="13071456" npar="16" stride="5880" syndrome="TbV9TqxtVzkT3TM8DiaIAKygLuJRy3CR6mbgJKKhUdM=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="ccad70c6 00bd146a bfbe876d c76f2f32 accb72ec 409a6c7b 7a549620 c8bde932 40e6df86 88ca22a9 5b044e28 28cd3ef4 6030cd41 579fdfc0 d4dc749f"/>
+		"#;
+		let lookup = CtdbLookup::from_xml(xml, &toc).expect("Failed to parse lookup.");
+		let entries = lookup.entries();
+
+		let expected = [
+			"P7wQVtwc6E1hkDMhoSti83FUPPUo4BoWh0Kypqj+EOM=",
+			"P7wQVtwc6E1hkDMhoSti8w==",
+			"t0qBHaQ0QKb7OuEYw9KDVdzwA7JghLdhYwm4gjPuyKc=",
+			"lvgDDCDufhN/vUMouKewUhup3xhexqSXJWL8MQAe1h8=",
+			"n8+cxkRYqZ0xsamIoueR1wr3d4syrj1z9h+Z14iWMOg=",
+			"VFPENkYOUNuqAhpO7sKxyw==",
+			"A2tbpONfuaJ+v/kcP4QTllmTBc4ustObHdjtQ5mIfHo=",
+			"Xr3+hCaJF1cAx1ITKsiNv3HlZSgtcejkJVeQk4XwOf8=",
+			"OUwA3u1bAigAskl8T4nCmDIbOH8L2Ss7Pk4OKgdaK4g=",
+			"KbxP/MErqH3QyrFLDdGGzBykVk2M/WAc/BoTcJPGDPY=",
+			"HgZ9tYMndEgdKEdJCa+xcY7AWhjThuIZGY/ZFRL3ZE4=",
+			"+nUoPu1CqruaXFI1jH0fzMExYJqc1Z4Fa5quUFNQUU0=",
+			"JyTclG/Y6cTzsHHAB4CGG+B2eh51MK+RHnDtvaS+SMI=",
+			"TbV9TqxtVzkT3TM8DiaIAKygLuJRy3CR6mbgJKKhUdM=",
+		];
+
+		assert_eq!(entries.len(), expected.len());
+
+		for (e, ex) in entries.iter().zip(expected) {
+			assert_eq!(
+				e.parity_settings().to_string(),
+				ex,
+			);
+		}
 	}
 
 	#[test]

@@ -1,6 +1,13 @@
 # Changelog
 
 
+## [0.17.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.17.0) - TBD
+
+### New
+
+* impl `Display` for `CtdbParitySettings`
+
+
 ## [0.16.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.16.0) - 2026-11-28
 
 ### New
