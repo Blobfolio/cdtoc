@@ -33,6 +33,14 @@ pub struct Track {
 
 impl Track {
 	#[must_use]
+	/// # New.
+	pub(super) const fn new(num: u8, pos: TrackPosition, from: u32, to: u32) -> Self {
+		Self { num, pos, from, to }
+	}
+}
+
+impl Track {
+	#[must_use]
 	/// # Byte Size.
 	///
 	/// Return the equivalent RAW PCM byte size for this track.

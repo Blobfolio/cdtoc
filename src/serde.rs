@@ -128,7 +128,8 @@ impl<'de> Deserialize<'de> for Track {
 					.ok_or_else(|| de::Error::invalid_length(2, &self))?;
 				let to = seq.next_element()?
 					.ok_or_else(|| de::Error::invalid_length(3, &self))?;
-				Ok(Track { num, pos, from, to })
+
+				Ok(Track::new(num, pos, from, to))
             }
 
 			fn visit_map<V>(self, mut map: V) -> Result<Track, V::Error>
@@ -161,7 +162,7 @@ impl<'de> Deserialize<'de> for Track {
 				let from = from.ok_or_else(|| de::Error::missing_field("from"))?;
 				let to = to.ok_or_else(|| de::Error::missing_field("to"))?;
 
-				Ok(Track { num, pos, from, to })
+				Ok(Track::new(num, pos, from, to))
 			}
 		}
 

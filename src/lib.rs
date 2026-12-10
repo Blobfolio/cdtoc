@@ -728,12 +728,12 @@ impl Toc {
 				if num < len { slice[num] }
 				else { self.audio_leadout() };
 
-			Some(Track {
-				num: num as u8,
-				pos: TrackPosition::new(num as u8, len as u8),
+			Some(Track::new(
+				num as u8,
+				TrackPosition::new(num as u8, len as u8),
 				from,
 				to,
-			})
+			))
 		}
 	}
 
@@ -848,12 +848,7 @@ impl Toc {
 		let leadin = self.audio_leadin();
 		if leadin == 150 || matches!(self.kind, TocKind::DataFirst) { None }
 		else {
-			Some(Track {
-				num: 0,
-				pos: TrackPosition::Invalid,
-				from: 150,
-				to: leadin,
-			})
+			Some(Track::new(0, TrackPosition::Invalid, 150, leadin))
 		}
 	}
 
