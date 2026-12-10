@@ -6,7 +6,10 @@ use crate::{
 	Duration,
 	lba_to_msf,
 };
-use std::range::legacy::Range;
+use std::{
+	fmt,
+	range::legacy::Range,
+};
 
 
 
@@ -318,32 +321,117 @@ impl<'a> Tracks<'a> {
 
 
 
-#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
-/// # Track Position.
-///
-/// This enum is used to differentiate between first, middle, and final track
-/// positions within the context of a given table of contents.
-///
-/// Variants of this type are returned by [`Track::position`].
-pub enum TrackPosition {
+/// # Helper: Positions.
+macro_rules! pos {
+	( $( $( #[doc = $doc:expr] )+ $k:ident $v:literal $str:literal $bytes:literal, )+ ) => (
+		#[repr(u8)]
+		#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
+		/// # Track Position.
+		///
+		/// This enum is used to differentiate between first, middle, and final track
+		/// positions within the context of a given table of contents.
+		///
+		/// Variants of this type are returned by [`Track::position`].
+		pub enum TrackPosition {
+			$(
+				$( #[doc = $doc] )+
+				$k = $v,
+			)+
+		}
+
+		impl fmt::Display for TrackPosition {
+			#[inline]
+			fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+				f.write_str(self.as_str())
+			}
+		}
+
+		impl TrackPosition {
+			/// # All Positions.
+			const ALL: [Self; 5] = [ $( Self::$k ),+ ];
+
+			#[must_use]
+			/// # As Str.
+			///
+			/// Return the equivalent string slice for the variant.
+			///
+			/// ```
+			/// use cdtoc::TrackPosition;
+			///
+			$(
+				#[doc = concat!("assert_eq!(TrackPosition::", stringify!($k), ".as_str(), \"", $str, "\");")]
+			)+
+			/// ```
+			pub const fn as_str(self) -> &'static str {
+				match self {
+					$( Self::$k => $str, )+
+				}
+			}
+
+			#[cfg(feature = "serde")]
+			/// # From String Slice.
+			///
+			/// This is only used for deserialization.
+			pub(crate) const fn from_str(src: &str) -> Result<Self, &'static str> {
+				match src.as_bytes() {
+					$( $bytes => Ok(TrackPosition::$k), )+
+					_ => Err("invalid TrackPosition"),
+				}
+			}
+		}
+	);
+}
+
+pos! {
 	/// # Invalid.
 	///
 	/// This is used for track numbers that are out of range, including pre-gap
 	/// hidden tracks (#0).
-	Invalid,
+	Invalid 0 "Invalid" b"Invalid",
 
 	/// # The First Track.
-	First,
+	First   1 "First"   b"First",
 
 	/// # Somewhere in the Middle.
-	Middle,
+	Middle  2 "Middle"  b"Middle",
 
 	/// # The Last Track.
-	Last,
+	Last    3 "Last"    b"Last",
 
 	/// # The Only Track.
-	Only,
+	Only    4 "Only"    b"Only",
 }
+
+/// # Sanity Checks.
+const _: () = {
+	let mut slice = TrackPosition::ALL.as_slice();
+
+	// First should be zero.
+	assert!(slice[0] as u8 == 0, "BUG: TrackPosition::Invalid should be zero.");
+
+	while let [ next, rest @ .. ] = slice {
+		// Should equal itself.
+		assert!(
+			TrackPosition::eq(*next, *next),
+			"BUG: Invalid `TrackPosition` equality.",
+		);
+
+		// Variants should be sequantial.
+		assert!(
+			rest.is_empty() || (*next as u8) + 1 == (rest[0] as u8),
+			"BUG: `TrackPosition` variants are not sequential.",
+		);
+
+		// To/From Str.
+		#[cfg(feature = "serde")]
+		match TrackPosition::from_str(next.as_str()) {
+			Ok(res) if TrackPosition::eq(*next, res) => {},
+			_ => panic!("BUG: TrackPosition to/from str roundtrip failed."),
+		}
+
+		slice = rest;
+	}
+};
 
 /// # Helper: Position Tuple.
 macro_rules! pos_tuple {
@@ -406,6 +494,28 @@ impl TrackPosition {
 		else { Self::Middle }
 	}
 
+	#[doc(hidden)]
+	#[must_use]
+	/// # Const Equality.
+	///
+	/// Same as `a == b`, but const.
+	///
+	/// ## Examples
+	///
+	/// ```
+	/// use cdtoc::TrackPosition;
+	///
+	/// // Same answer, two ways.
+	/// assert!(TrackPosition::First == TrackPosition::First);
+	/// assert!(TrackPosition::eq(TrackPosition::First, TrackPosition::First));
+	///
+	/// assert!(TrackPosition::First != TrackPosition::Last);
+	/// assert!(! TrackPosition::eq(TrackPosition::First, TrackPosition::Last));
+	/// ```
+	pub const fn eq(a: Self, b: Self) -> bool {
+		(a as u8) == (b as u8)
+	}
+
 	#[must_use]
 	/// # Is Valid?
 	///
@@ -451,18 +561,4 @@ impl TrackPosition {
 	/// assert!(! TrackPosition::Middle.is_last());
 	/// ```
 	pub const fn is_last(self) -> bool { matches!(self, Self::Last | Self::Only) }
-
-	#[must_use]
-	/// # As Str.
-	///
-	/// Return the equivalent string slice for the variant.
-	pub const fn as_str(self) -> &'static str {
-		match self {
-			Self::Invalid => "Invalid",
-			Self::First => "First",
-			Self::Middle => "Middle",
-			Self::Last => "Last",
-			Self::Only => "Only",
-		}
-	}
 }

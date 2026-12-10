@@ -85,6 +85,9 @@ macro_rules! serialize_with {
 deserialize_str_with!(Toc, from_cdtoc);
 serialize_with!(Toc, to_string);
 
+deserialize_str_with!(TrackPosition, from_str);
+serialize_with!(TrackPosition, as_str);
+
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 impl<'de> Deserialize<'de> for Duration {
 	#[inline]
@@ -184,49 +187,6 @@ impl Serialize for Track {
 		state.end()
 	}
 }
-
-#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
-impl<'de> Deserialize<'de> for TrackPosition {
-	fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-	where D: de::Deserializer<'de> {
-		/// # Visitor Instance.
-		struct Visitor;
-
-		impl de::Visitor<'_> for Visitor {
-			type Value = TrackPosition;
-
-			fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-				f.write_str("string")
-			}
-
-			fn visit_str<S>(self, src: &str) -> Result<TrackPosition, S>
-			where S: de::Error {
-				Ok(match src {
-					"First" => TrackPosition::First,
-					"Middle" => TrackPosition::Middle,
-					"Last" => TrackPosition::Last,
-					"Only" => TrackPosition::Only,
-					_ => TrackPosition::Invalid,
-				})
-			}
-
-			fn visit_bytes<S>(self, src: &[u8]) -> Result<TrackPosition, S>
-			where S: de::Error {
-				Ok(match src {
-					b"First" => TrackPosition::First,
-					b"Middle" => TrackPosition::Middle,
-					b"Last" => TrackPosition::Last,
-					b"Only" => TrackPosition::Only,
-					_ => TrackPosition::Invalid,
-				})
-			}
-		}
-
-		deserializer.deserialize_str(Visitor)
-	}
-}
-
-serialize_with!(TrackPosition, as_str);
 
 
 

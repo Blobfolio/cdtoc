@@ -6,6 +6,13 @@
 ### New
 
 * impl `Display` for `CtdbParitySettings`
+* impl `Display` for `TrackPosition`
+
+### Changed
+
+* Improved documentation
+* Improved test coverage
+* Miscellaneous code cleanup and lints
 
 
 ## [0.16.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.16.0) - 2026-11-28
