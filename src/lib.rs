@@ -718,6 +718,9 @@ impl Toc {
 	///
 	/// Return the details of a given audio track on the disc, or `None` if the
 	/// track number is out of range.
+	///
+	/// This method only supports "visible" tracks. If you need details for the
+	/// HTOA, use [`Toc::htoa`].
 	pub const fn audio_track(&self, num: usize) -> Option<Track> {
 		let len = self.audio_len();
 		if num == 0 || len < num || 255 < len { None }
@@ -741,6 +744,32 @@ impl Toc {
 	/// # Audio Tracks.
 	///
 	/// Return an iterator of [`Track`] details covering the whole album.
+	///
+	/// Only "visible" tracks are included. If you need details for the HTOA
+	/// too, those can be fetched separately with [`Toc::htoa`].
+	///
+	/// ## Examples
+	///
+	/// ```
+	/// use cdtoc::Toc;
+	///
+	/// // A short, four-track album.
+	/// let toc = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	/// assert_eq!(toc.audio_len(), 4);
+	///
+	/// let mut tracks = toc.audio_tracks();
+	/// assert_eq!(tracks.len(), 4);
+	///
+	/// assert_eq!(tracks.next().unwrap().number(), 1); // Starts with the first.
+	/// assert_eq!(tracks.next().unwrap().number(), 2);
+	/// assert_eq!(tracks.next().unwrap().number(), 3);
+	/// assert_eq!(tracks.next().unwrap().number(), 4); // Ends with the last.
+	/// assert!(tracks.next().is_none());
+	///
+	/// // The iterator does not include HTOA, but if the disc has one, you
+	/// // can use the dedicated `htoa` method to get those details.
+	/// assert_eq!(toc.htoa().unwrap().number(), 0);
+	/// ```
 	pub const fn audio_tracks(&self) -> Tracks<'_> {
 		Tracks::new(self.audio.as_slice(), self.audio_leadout())
 	}

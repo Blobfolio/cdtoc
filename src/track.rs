@@ -259,9 +259,8 @@ impl Track {
 #[derive(Debug)]
 /// # Audio Tracks Iterator.
 ///
-/// This is an iterator of [`Track`] details for a given [`Toc`](crate::Toc).
-///
-/// It is the return value of [`Toc::audio_tracks`](crate::Toc::audio_tracks).
+/// This is an iterator of [`Track`] details for a given [`Toc`](crate::Toc),
+/// returned by [`Toc::audio_tracks`](crate::Toc::audio_tracks).
 pub struct Tracks<'a> {
 	#[expect(clippy::struct_field_names, reason = "They're tracks!")]
 	/// # All Tracks.
