@@ -623,7 +623,10 @@ impl Toc {
 	pub const fn audio_leadin(&self) -> u32 {
 		if let [ out, .. ] = self.audio.as_slice() { *out }
 		// This isn't actually reachable.
-		else { 150 }
+		else {
+			std::hint::cold_path();
+			150
+		}
 	}
 
 	#[must_use]
