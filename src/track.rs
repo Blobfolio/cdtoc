@@ -10,6 +10,7 @@ use std::{
 	fmt,
 	range::legacy::Range,
 };
+#[cfg(any(feature = "accuraterip", feature = "ctdb"))] use crate::SAMPLES_PER_SECTOR;
 
 
 
@@ -22,23 +23,41 @@ use std::{
 /// It is the return value of [`Toc::audio_track`](crate::Toc::audio_track).
 pub struct Track {
 	/// # Track Number.
-	pub(super) num: u8,
+	num: u8,
 
 	/// # Track Position.
-	pub(super) pos: TrackPosition,
+	pos: TrackPosition,
+
+	/// # Stride Remainder (Disc).
+	///
+	/// This holds the number of sectors between audio leadin and leadout that
+	/// don't divide nicely into CTDB's ten-sector stride.
+	stride_rem: StrideRem,
 
 	/// # Sector Range: Start.
-	pub(super) from: u32,
+	from: u32,
 
 	/// # Sector Range: End (Exclusive).
-	pub(super) to: u32,
+	to: u32,
 }
 
 impl Track {
 	#[must_use]
 	/// # New.
-	pub(super) const fn new(num: u8, pos: TrackPosition, from: u32, to: u32) -> Self {
-		Self { num, pos, from, to }
+	pub(super) const fn new(
+		num: u8,
+		pos: TrackPosition,
+		from: u32,
+		to: u32,
+		total_sectors: u32,
+	) -> Self {
+		Self {
+			num,
+			pos,
+			stride_rem: StrideRem::from_u32(total_sectors),
+			from,
+			to,
+		}
 	}
 }
 
@@ -257,6 +276,167 @@ impl Track {
 	}
 }
 
+#[cfg(feature = "accuraterip")]
+#[cfg_attr(docsrs, doc(cfg(feature = "accuraterip")))]
+impl Track {
+	#[must_use]
+	/// # AccurateRip Verification Coverage Gap(s).
+	///
+	/// AccurateRip verification skips the first and final few samples of
+	/// disc audio to account for accessibility differences between drives.
+	///
+	/// This method returns the number of leading and trailing stereo samples,
+	/// if any, that need to be skipped when calculating the track's V1 and V2
+	/// checksums.
+	///
+	/// Returns `None` if the track is HTOA or too short for verification.
+	///
+	/// ## Examples
+	///
+	/// ```
+	/// use cdtoc::Toc;
+	///
+	/// let toc = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	///
+	/// // HTOA are not verifiable.
+	/// let htoa = toc.htoa().unwrap();
+	/// assert!(htoa.accuraterip_skip_len().is_none());
+	///
+	/// // Everything else generally is.
+	/// let mut tracks = toc.audio_tracks();
+	/// assert_eq!(
+	///     tracks.next().unwrap().accuraterip_skip_len(),
+	///     Some((2939, 0)), // The first loses a fixed amount off the top.
+	/// );
+	/// assert_eq!(
+	///     tracks.next().unwrap().accuraterip_skip_len(),
+	///     Some((0, 0)),    // Full coverage.
+	/// );
+	/// assert_eq!(
+	///     tracks.next().unwrap().accuraterip_skip_len(),
+	///     Some((0, 0)),    // Full coverage.
+	/// );
+	/// assert_eq!(
+	///     tracks.next().unwrap().accuraterip_skip_len(),
+	///     Some((0, 2940)), // The last loses a fixed amount off the end.
+	/// );
+	/// # assert!(tracks.next().is_none());
+	///
+	/// // A single-track disc's single track loses out on both ends.
+	/// let toc = Toc::from_cdtoc("1+96+51A59").unwrap();
+	/// let track = toc.audio_track(1).unwrap();
+	/// assert_eq!(
+	///     track.accuraterip_skip_len(),
+	///     Some((2939, 2940)),
+	/// );
+	/// ```
+	pub const fn accuraterip_skip_len(&self) -> Option<(u16, u16)> {
+		/// # Five Sectors in Samples.
+		const FIVE: u16 = SAMPLES_PER_SECTOR * 5;
+
+		let pos = self.position();
+		if pos.is_valid() {
+			let start =
+				if pos.is_first() { FIVE - 1 }
+				else { 0 };
+			let end =
+				if pos.is_last() { FIVE }
+				else { 0 };
+
+			// Return it if we got it.
+			if
+				(start == 0 && end == 0) ||
+				(start as u64) + (end as u64) + 1 < self.samples()
+			{
+				return Some((start, end));
+			}
+		}
+
+		None
+	}
+}
+
+#[cfg(feature = "ctdb")]
+#[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
+impl Track {
+	#[must_use]
+	/// # CTDB Verification Coverage Gap(s).
+	///
+	/// CUETools verification skip the first and final few samples of
+	/// disc audio to account for stride and accessibility differences between
+	/// drives.
+	///
+	/// This method returns the number of leading and trailing stereo samples,
+	/// if any, that need to be trimmed from the track when calculating its
+	/// CRC32 checksum.
+	///
+	/// Returns `None` if the track is HTOA or too short for verification.
+	///
+	/// ## Examples
+	///
+	/// ```
+	/// use cdtoc::Toc;
+	///
+	/// let toc = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	///
+	/// // HTOA are not verifiable.
+	/// let htoa = toc.htoa().unwrap();
+	/// assert!(htoa.ctdb_skip_len().is_none());
+	///
+	/// // Everything else generally is.
+	/// let mut tracks = toc.audio_tracks();
+	/// assert_eq!(
+	///     tracks.next().unwrap().ctdb_skip_len(),
+	///     Some((5880, 0)), // The first loses a fixed amount off the top.
+	/// );
+	/// assert_eq!(
+	///     tracks.next().unwrap().ctdb_skip_len(),
+	///     Some((0, 0)),    // Full coverage.
+	/// );
+	/// assert_eq!(
+	///     tracks.next().unwrap().ctdb_skip_len(),
+	///     Some((0, 0)),    // Full coverage.
+	/// );
+	/// assert_eq!(
+	///     tracks.next().unwrap().ctdb_skip_len(),
+	///     Some((0, 5880)), // The last loses a variable amount off the end.
+	/// );
+	/// # assert!(tracks.next().is_none());
+	///
+	/// // A single-track disc's single track loses out on both ends.
+	/// let toc = Toc::from_cdtoc("1+96+51A59").unwrap();
+	/// let track = toc.audio_track(1).unwrap();
+	/// assert_eq!(
+	///     track.ctdb_skip_len(),
+	///     Some((5880, 8820)),
+	/// );
+	/// ```
+	pub const fn ctdb_skip_len(&self) -> Option<(u16, u16)> {
+		/// # Ten Sectors in Samples.
+		const TEN: u16 = SAMPLES_PER_SECTOR * 10;
+
+		let pos = self.position();
+		if pos.is_valid() {
+			let start =
+				if pos.is_first() { TEN }
+				else { 0 };
+			let end =
+				if pos.is_last() { TEN + self.stride_rem.samples() }
+				else { 0 };
+
+			// Return it if we got it.
+			if
+				(start == 0 && end == 0) ||
+				(start as u64) + (end as u64) + 1 < self.samples()
+			{
+				return Some((start, end));
+			}
+		}
+
+		None
+	}
+}
+
 
 
 #[derive(Debug)]
@@ -268,6 +448,9 @@ pub struct Tracks<'a> {
 	#[expect(clippy::struct_field_names, reason = "They're tracks!")]
 	/// # All Tracks.
 	tracks: &'a [u32],
+
+	/// # Leadin.
+	leadin: u32,
 
 	/// # Leadout.
 	leadout: u32,
@@ -295,7 +478,8 @@ impl Iterator for Tracks<'_> {
 			else { self.leadout };
 
 		self.pos += 1;
-		Some(Track { num, pos, from, to })
+
+		Some(Track::new(num, pos, from, to, self.leadout - self.leadin))
 	}
 
 	#[inline]
@@ -314,8 +498,8 @@ impl std::iter::FusedIterator for Tracks<'_> {}
 
 impl<'a> Tracks<'a> {
 	/// # New.
-	pub(super) const fn new(tracks: &'a [u32], leadout: u32) -> Self {
-		Self { tracks, leadout, pos: 0 }
+	pub(super) const fn new(tracks: &'a [u32], leadin: u32, leadout: u32) -> Self {
+		Self { tracks, leadin, leadout, pos: 0 }
 	}
 }
 
@@ -412,8 +596,9 @@ const _: () = {
 	while let [ next, rest @ .. ] = slice {
 		// Should equal itself.
 		assert!(
-			TrackPosition::eq(*next, *next),
-			"BUG: Invalid `TrackPosition` equality.",
+			TrackPosition::eq(*next, *next) &&
+			(rest.is_empty() || ! TrackPosition::eq(*next, rest[0])),
+			"BUG: `TrackPosition::eq`",
 		);
 
 		// Variants should be sequantial.
@@ -494,27 +679,11 @@ impl TrackPosition {
 		else { Self::Middle }
 	}
 
-	#[doc(hidden)]
 	#[must_use]
 	/// # Const Equality.
 	///
 	/// Same as `a == b`, but const.
-	///
-	/// ## Examples
-	///
-	/// ```
-	/// use cdtoc::TrackPosition;
-	///
-	/// // Same answer, two ways.
-	/// assert!(TrackPosition::First == TrackPosition::First);
-	/// assert!(TrackPosition::eq(TrackPosition::First, TrackPosition::First));
-	///
-	/// assert!(TrackPosition::First != TrackPosition::Last);
-	/// assert!(! TrackPosition::eq(TrackPosition::First, TrackPosition::Last));
-	/// ```
-	pub const fn eq(a: Self, b: Self) -> bool {
-		(a as u8) == (b as u8)
-	}
+	const fn eq(a: Self, b: Self) -> bool { (a as u8) == (b as u8) }
 
 	#[must_use]
 	/// # Is Valid?
@@ -561,4 +730,102 @@ impl TrackPosition {
 	/// assert!(! TrackPosition::Middle.is_last());
 	/// ```
 	pub const fn is_last(self) -> bool { matches!(self, Self::Last | Self::Only) }
+}
+
+
+
+/// # Helper: Stride Remainder.
+macro_rules! stride_rem {
+	( $( $k:ident $v:literal, )+ ) => (
+		#[repr(u8)]
+		#[derive(Debug, Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+		/// # Stride Remainder.
+		///
+		/// This enum represents the different possible sector remainders
+		/// after dividing up the audio content by CTDB's ten-sector stride.
+		///
+		/// Explicit enumeration isn't too tedious for such a small range, and
+		/// will hopefully help the compiler work some magic.
+		enum StrideRem {
+			$(
+				#[doc = concat!("# Remainder `", stringify!($v), "`.")]
+				$k = $v,
+			)+
+		}
+
+		impl StrideRem {
+			/// # All Remainders.
+			const ALL: [Self; 10] = [ $( Self::$k, )+ ];
+
+			#[must_use]
+			/// # Const Equality.
+			///
+			/// Same as `a == b`, but const.
+			const fn eq(a: Self, b: Self) -> bool { (a as u8) == (b as u8) }
+
+			#[must_use]
+			/// # From `u32`.
+			const fn from_u32(src: u32) -> Self {
+				match src % 10 {
+					$( $v => StrideRem::$k, )+
+					_ => unreachable!(),
+				}
+			}
+
+			#[cfg(feature = "ctdb")]
+			#[must_use]
+			/// # Samples.
+			const fn samples(self) -> u16 { (self as u16) * SAMPLES_PER_SECTOR }
+		}
+	);
+}
+
+/// # Sanity Checks.
+const _: () = {
+	let mut slice = StrideRem::ALL.as_slice();
+
+	// First should be zero.
+	assert!(slice[0] as u8 == 0, "BUG: StrideRem::Invalid should be zero.");
+
+	while let [ next, rest @ .. ] = slice {
+		// Should equal itself.
+		assert!(
+			StrideRem::eq(*next, *next) &&
+			(rest.is_empty() || ! StrideRem::eq(*next, rest[0])),
+			"BUG: `TrackPosition::eq`",
+		);
+
+		// Variants should be sequantial.
+		assert!(
+			rest.is_empty() || (*next as u8) + 1 == (rest[0] as u8),
+			"BUG: `StrideRem` variants are not sequential.",
+		);
+
+		// Variants should be less than 10.
+		assert!(
+			(*next as u8) < 10,
+			"BUG: `StrideRem` variants must be 0..=9.",
+		);
+
+		// Test Round Trip.
+		assert!(
+			(*next as u8) == (StrideRem::from_u32(*next as u32) as u8),
+			"BUG: `StrideRem` to/from int roundtrip.",
+		);
+
+		slice = rest;
+	}
+};
+
+stride_rem! {
+	Rem0 0,
+	Rem1 1,
+	Rem2 2,
+	Rem3 3,
+	Rem4 4,
+	Rem5 5,
+	Rem6 6,
+	Rem7 7,
+	Rem8 8,
+	Rem9 9,
 }

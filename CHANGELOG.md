@@ -7,6 +7,8 @@
 
 * impl `Display` for `CtdbParitySettings`
 * impl `Display` for `TrackPosition`
+* `Track::accuraterip_skip_len`
+* `Track::ctdb_skip_len`
 
 ### Removed
 

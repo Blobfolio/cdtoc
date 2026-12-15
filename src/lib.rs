@@ -159,6 +159,9 @@ use std::fmt;
 /// data track. You know, for reasons…
 const CDEXTRA_DATA_OFFSET: u32 = 11_400;
 
+/// # Samples Per Sector.
+const SAMPLES_PER_SECTOR: u16 = 588;
+
 #[cfg(any(feature = "ctdb", feature = "musicbrainz"))]
 /// # Track Zeroes.
 ///
@@ -759,6 +762,7 @@ impl Toc {
 				TrackPosition::new(num as u8, len as u8),
 				from,
 				to,
+				self.sectors(),
 			))
 		}
 		else { None }
@@ -795,7 +799,7 @@ impl Toc {
 	/// assert_eq!(toc.htoa().unwrap().number(), 0);
 	/// ```
 	pub const fn audio_tracks(&self) -> Tracks<'_> {
-		Tracks::new(self.audio.as_slice(), self.audio_leadout())
+		Tracks::new(self.audio.as_slice(), self.audio_leadin(), self.audio_leadout())
 	}
 
 	#[must_use]
@@ -901,7 +905,7 @@ impl Toc {
 		let leadin = self.audio_leadin();
 		if leadin == 150 || matches!(self.kind, TocKind::DataFirst) { None }
 		else {
-			Some(Track::new(0, TrackPosition::Invalid, 150, leadin))
+			Some(Track::new(0, TrackPosition::Invalid, 150, leadin, self.sectors()))
 		}
 	}
 
@@ -1015,7 +1019,15 @@ impl Toc {
 	/// );
 	/// ```
 	pub const fn duration(&self) -> Duration {
-		Duration((self.audio_leadout() - self.audio_leadin()) as u64)
+		Duration(self.sectors() as u64)
+	}
+
+	#[must_use]
+	/// # Total Audio Sectors.
+	///
+	/// Return the number of sectors between the audio leadin and leadout.
+	const fn sectors(&self) -> u32 {
+		self.audio_leadout() - self.audio_leadin()
 	}
 }
 
