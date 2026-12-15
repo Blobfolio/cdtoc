@@ -553,8 +553,6 @@ impl fmt::Display for CtdbParitySettings {
 	}
 }
 
-
-
 impl CtdbParitySettings {
 	/// # Stride.
 	///
