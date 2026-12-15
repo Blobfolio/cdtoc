@@ -87,10 +87,11 @@ impl CtdbLookup {
 	/// Parse and return the entries from an XML CTDB [lookup](Toc::ctdb_checksum_url).
 	///
 	/// <div class="warning">
-	/// <strong>Warning:</strong><br>
-	/// This method is highly optimized, but <em>naive</em>,
-	/// tailored to the specific formatting of database responses. If the
-	/// content is untrusted or restructured, you'll need to parse it yourself.
+	///
+	/// **Warning:** This method is designed to efficiently parse _actual_
+	/// database responses. Modified or untrusted sources may require a more
+	/// robust (and manual) solution.
+	///
 	/// </div>
 	///
 	/// ## Errors
@@ -356,8 +357,17 @@ impl CtdbLookupEntry {
 	/// Note that while many entries can share the same checksums/syndrome,
 	/// the data will only be attached to one of them.
 	///
+	/// <div class="warning">
+	///
+	/// **Warning:** The `p.cuetools.net` domain used for serving parity data
+	/// is not currently configured for secure connections. This method will be
+	/// updated to return HTTPS URLs if/when that changes.
+	///
+	/// </div>
+	///
 	/// See also [`CtdbLookupEntry::has_parity_data`].
 	pub fn parity_data_url(&self) -> Option<String> {
+		// TODO: use HTTPS.
 		if self.has_parity { Some(format!("http://p.cuetools.net/{}", self.id())) }
 		else { None }
 	}
@@ -815,10 +825,11 @@ impl Toc {
 	/// combined `checksum => confidence` pairs found across all entries.
 	///
 	/// <div class="warning">
-	/// <strong>Warning:</strong><br>
-	/// This method is highly optimized, but <em>naive</em>,
-	/// tailored to the specific formatting of database responses. If the
-	/// content is untrusted or restructured, you'll need to parse it yourself.
+	///
+	/// **Warning:** This method is designed to efficiently parse _actual_
+	/// database responses. Modified or untrusted sources may require a more
+	/// robust (and manual) solution.
+	///
 	/// </div>
 	///
 	/// If you need other entry-related details too, use [`CtdbLookup::from_xml`]
