@@ -10,7 +10,9 @@ use std::{
 	fmt,
 	range::legacy::Range,
 };
-#[cfg(any(feature = "accuraterip", feature = "ctdb"))] use crate::SAMPLES_PER_SECTOR;
+
+#[cfg(any(feature = "accuraterip", feature = "ctdb"))]
+use crate::SAMPLES_PER_SECTOR;
 
 
 
@@ -97,7 +99,7 @@ impl Track {
 	///     20_295_408,
 	/// );
 	/// ```
-	pub const fn bytes(self) -> u64 { self.sectors() as u64 * 2352 }
+	pub const fn bytes(&self) -> u64 { self.sectors() as u64 * 2352 }
 
 	#[must_use]
 	/// # Duration.
@@ -232,7 +234,7 @@ impl Track {
 	///     5_073_852,
 	/// );
 	/// ```
-	pub const fn samples(self) -> u64 { self.duration().samples() }
+	pub const fn samples(&self) -> u64 { self.duration().samples() }
 
 	#[must_use]
 	/// # Sector Size.

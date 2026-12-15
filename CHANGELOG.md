@@ -17,6 +17,7 @@
 
 ### Changed
 
+* Pass self by ref for `Track::bytes` and `Track::samples`
 * Improved documentation
 * Improved test coverage
 * Miscellaneous code cleanup and lints
