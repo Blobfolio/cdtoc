@@ -8,6 +8,10 @@
 * impl `Display` for `CtdbParitySettings`
 * impl `Display` for `TrackPosition`
 
+### Removed
+
+* `Deserialize`/`Serialize` for `Track`
+
 ### Changed
 
 * Improved documentation

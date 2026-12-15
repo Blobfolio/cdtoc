@@ -5,7 +5,6 @@
 use crate::{
 	Duration,
 	Toc,
-	Track,
 	TrackPosition,
 };
 #[cfg(feature = "accuraterip")] use crate::AccurateRip;
@@ -14,10 +13,7 @@ use crate::{
 use serde_core::{
 	de,
 	Deserialize,
-	ser::{
-		self,
-		SerializeStruct,
-	},
+	ser,
 	Serialize,
 };
 use std::fmt;
@@ -104,90 +100,6 @@ impl Serialize for Duration {
 	where S: ser::Serializer { self.0.serialize(serializer) }
 }
 
-#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
-impl<'de> Deserialize<'de> for Track {
-	fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-	where D: de::Deserializer<'de> {
-		/// # Fields of Interest.
-		const FIELDS: &[&str] = &["num", "pos", "from", "to"];
-
-		/// # Visitor Instance.
-		struct TrackVisitor;
-
-		impl<'de> de::Visitor<'de> for TrackVisitor {
-			type Value = Track;
-
-			fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-				formatter.write_str("struct Track")
-			}
-
-			fn visit_seq<V>(self, mut seq: V) -> Result<Track, V::Error>
-            where V: de::SeqAccess<'de> {
-				let num = seq.next_element()?
-					.ok_or_else(|| de::Error::invalid_length(0, &self))?;
-				let pos = seq.next_element()?
-					.ok_or_else(|| de::Error::invalid_length(1, &self))?;
-				let from = seq.next_element()?
-					.ok_or_else(|| de::Error::invalid_length(2, &self))?;
-				let to = seq.next_element()?
-					.ok_or_else(|| de::Error::invalid_length(3, &self))?;
-
-				Ok(Track::new(num, pos, from, to))
-            }
-
-			fn visit_map<V>(self, mut map: V) -> Result<Track, V::Error>
-			where V: de::MapAccess<'de> {
-				let mut num = None;
-				let mut pos = None;
-				let mut from = None;
-				let mut to = None;
-
-				/// # Helper: Accept or Reject Value.
-				macro_rules! set {
-					($var:ident, $name:literal) => (
-						if $var.is_none() { $var.replace(map.next_value()?); }
-						else { return Err(de::Error::duplicate_field($name)); }
-					);
-				}
-
-				while let Some(key) = map.next_key()? {
-					match key {
-						"num" => set!(num, "num"),
-						"pos" => set!(pos, "pos"),
-						"from" => set!(from, "from"),
-						"to" => set!(to, "to"),
-						_ => return Err(de::Error::unknown_field(key, FIELDS)),
-					}
-				}
-
-				let num = num.ok_or_else(|| de::Error::missing_field("num"))?;
-				let pos = pos.ok_or_else(|| de::Error::missing_field("pos"))?;
-				let from = from.ok_or_else(|| de::Error::missing_field("from"))?;
-				let to = to.ok_or_else(|| de::Error::missing_field("to"))?;
-
-				Ok(Track::new(num, pos, from, to))
-			}
-		}
-
-		deserializer.deserialize_struct("Track", FIELDS, TrackVisitor)
-	}
-}
-
-#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
-impl Serialize for Track {
-	fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-	where S: ser::Serializer {
-		let mut state = serializer.serialize_struct("Track", 4)?;
-
-		state.serialize_field("num", &self.num)?;
-		state.serialize_field("pos", &self.pos)?;
-		state.serialize_field("from", &self.from)?;
-		state.serialize_field("to", &self.to)?;
-
-		state.end()
-	}
-}
-
 
 
 #[cfg(test)]
@@ -243,18 +155,5 @@ mod tests {
 	fn serde_toc() {
 		let toc = Toc::from_cdtoc(TOC).expect("Invalid TOC.");
 		inout!(toc, Toc, "TOC");
-	}
-
-	#[test]
-	fn serde_tracks() {
-		let toc = Toc::from_cdtoc(TOC).expect("Invalid TOC.");
-		let tracks: Vec<Track> = toc.audio_tracks().collect();
-		inout!(tracks, Vec<Track>, "Track");
-
-		// Make sure HTOA tracks work out okay.
-		let toc = Toc::from_cdtoc("15+247E+2BEC+4AF4+7368+9704+B794+E271+110D0+12B7A+145C1+16CAF+195CF+1B40F+1F04A+21380+2362D+2589D+2793D+2A760+2DA32+300E1+32B46")
-			.expect("Mummies TOC failed.");
-		let htoa = toc.htoa().expect("Mummies HTOA failed.");
-		inout!(htoa, Track, "HTOA");
 	}
 }
