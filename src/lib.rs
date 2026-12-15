@@ -724,11 +724,31 @@ impl Toc {
 	///
 	/// This method only supports "visible" tracks. If you need details for the
 	/// HTOA, use [`Toc::htoa`].
+	///
+	/// ## Examples
+	///
+	/// ```
+	/// use cdtoc::Toc;
+	///
+	/// // A short, four-track album.
+	/// let toc = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	///
+	/// // Like Toc::audio_tracks(), but on-demand.
+	/// let track1 = toc.audio_track(1).unwrap();
+	/// let track2 = toc.audio_track(2).unwrap();
+	/// let track3 = toc.audio_track(3).unwrap();
+	/// let track4 = toc.audio_track(4).unwrap();
+	/// assert!(toc.audio_track(5).is_none()); // Four was the last.
+	///
+	/// // This method won't yield HTOA, but if the disc has one, you
+	/// // can use the dedicated `htoa` method to get those details.
+	/// assert!(toc.audio_track(0).is_none());
+	/// assert!(toc.htoa().is_some()); // Huzzah!
+	/// ```
 	pub const fn audio_track(&self, num: usize) -> Option<Track> {
-		let len = self.audio_len();
-		if num == 0 || len < num || 255 < len { None }
-		else {
-			let slice = self.audio.as_slice();
+		let slice = self.audio.as_slice();
+		let len = slice.len();
+		if num != 0 && num <= len && len <= 99 {
 			let from = slice[num - 1];
 			let to =
 				if num < len { slice[num] }
@@ -741,6 +761,7 @@ impl Toc {
 				to,
 			))
 		}
+		else { None }
 	}
 
 	#[must_use]
