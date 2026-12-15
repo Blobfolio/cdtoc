@@ -803,6 +803,53 @@ impl Toc {
 	}
 
 	#[must_use]
+	/// # Contains Audio [`Track`]?
+	///
+	/// Returns `true` if the track matches the corresponding entry in the
+	/// table of contents.
+	///
+	/// ## Examples
+	///
+	/// ```
+	/// use cdtoc::Toc;
+	///
+	/// // Two discs, four tracks each, but different!
+	/// let toc1 = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	/// let toc2 = Toc::from_cdtoc("4+96+2D2B+6256+B327+D84A").unwrap();
+	///
+	/// // The first table of contents has all the tracks it has (obviously),
+	/// // without any overlap whatsoever with the second.
+	/// assert!(
+	///     toc1.audio_tracks().all(|track|
+	///         toc1.contains(&track) &&
+	///         ! toc2.contains(&track)
+	///     )
+	/// );
+	///
+	/// // And vice versa.
+	/// assert!(
+	///     toc2.audio_tracks().all(|track|
+	///         ! toc1.contains(&track) &&
+	///         toc2.contains(&track)
+	///     )
+	/// );
+	///
+	/// // Only the first has an HTOA, but that can be matched too.
+	/// let htoa = toc1.htoa().unwrap();
+	/// assert!(  toc1.contains(&htoa));
+	/// assert!(! toc2.contains(&htoa));
+	/// ```
+	pub const fn contains(&self, track: &Track) -> bool {
+		// HTOA are initialized differently.
+		let rhs =
+			if track.is_htoa() { self.htoa() }
+			else { self.audio_track(track.number() as usize) };
+
+		if let Some(rhs) = rhs { Track::eq(track, &rhs) }
+		else { false }
+	}
+
+	#[must_use]
 	/// # Data Sector.
 	///
 	/// Return the starting position of the data track, if any.

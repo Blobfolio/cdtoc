@@ -63,6 +63,24 @@ impl Track {
 
 impl Track {
 	#[must_use]
+	/// # Const Equality.
+	///
+	/// Same as `a == b`, but const.
+	pub(crate) const fn eq(a: &Self, b: &Self) -> bool {
+		// Destructing is a cheap way to ensure that any future structural
+		// changes wind up reflected here too.
+		let Self { num, pos, stride_rem, from, to } = *a;
+
+		num == b.num &&
+		TrackPosition::eq(pos, b.pos) &&
+		StrideRem::eq(stride_rem, b.stride_rem) &&
+		from == b.from &&
+		to == b.to
+	}
+}
+
+impl Track {
+	#[must_use]
 	/// # Byte Size.
 	///
 	/// Return the equivalent RAW PCM byte size for this track.

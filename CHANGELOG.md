@@ -7,6 +7,7 @@
 
 * impl `Display` for `CtdbParitySettings`
 * impl `Display` for `TrackPosition`
+* `Toc::contains`
 * `Track::accuraterip_skip_len`
 * `Track::ctdb_skip_len`
 
