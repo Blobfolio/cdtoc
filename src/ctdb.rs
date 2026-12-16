@@ -5,6 +5,7 @@
 use crate::{
 	CDEXTRA_DATA_OFFSET,
 	hex,
+	SAMPLES_PER_SECTOR,
 	ShaB64,
 	Toc,
 	TocError,
@@ -683,6 +684,113 @@ eq_slice! {
 
 
 
+/// # Helper: Stride Remainder.
+macro_rules! stride_rem {
+	( $( $k:ident $v:literal, )+ ) => (
+		#[repr(u8)]
+		#[derive(Debug, Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+		/// # CTDB Stride Remainder.
+		///
+		/// This enum is used to compactly represent the number of audio
+		/// sectors on a disc that can't be divided evenly into CTDB's
+		/// ten-sector stride.
+		///
+		/// (Possible values range from `0..=9`.)
+		pub(super) enum CtdbStrideRem {
+			$(
+				#[doc = concat!("# Remainder `", stringify!($v), "`.")]
+				$k = $v,
+			)+
+		}
+
+		impl CtdbStrideRem {
+			/// # All Remainders.
+			const ALL: [Self; 10] = [ $( Self::$k, )+ ];
+
+			#[must_use]
+			/// # Const Equality.
+			///
+			/// Same as `a == b`, but const.
+			pub(super) const fn eq(a: Self, b: Self) -> bool {
+				(a as u8) == (b as u8)
+			}
+
+			#[must_use]
+			/// # From Sectors.
+			///
+			/// Calculate and return a new remainder given the total number of
+			/// sectors.
+			pub(super) const fn from_sectors(total: u32) -> Self {
+				match total % 10 {
+					$( $v => CtdbStrideRem::$k, )+
+					_ => unreachable!(),
+				}
+			}
+
+			#[cfg(feature = "ctdb")]
+			#[must_use]
+			/// # Samples.
+			///
+			/// Return the remainder in stereo samples (instead of sectors).
+			pub(super) const fn samples(self) -> u16 {
+				(self as u16) * SAMPLES_PER_SECTOR
+			}
+		}
+	);
+}
+
+/// # Sanity Checks.
+const _: () = {
+	let mut slice = CtdbStrideRem::ALL.as_slice();
+
+	// First should be zero.
+	assert!(slice[0] as u8 == 0, "BUG: CtdbStrideRem::Invalid should be zero.");
+
+	while let [ next, rest @ .. ] = slice {
+		// Should equal itself.
+		assert!(
+			CtdbStrideRem::eq(*next, *next) &&
+			(rest.is_empty() || ! CtdbStrideRem::eq(*next, rest[0])),
+			"BUG: `TrackPosition::eq`",
+		);
+
+		// Variants should be sequantial.
+		assert!(
+			rest.is_empty() || (*next as u8) + 1 == (rest[0] as u8),
+			"BUG: `CtdbStrideRem` variants are not sequential.",
+		);
+
+		// Variants should be less than 10.
+		assert!(
+			(*next as u8) < 10,
+			"BUG: `CtdbStrideRem` variants must be 0..=9.",
+		);
+
+		// Test Round Trip.
+		assert!(
+			(*next as u8) == (CtdbStrideRem::from_sectors(*next as u32) as u8),
+			"BUG: `CtdbStrideRem` to/from int roundtrip.",
+		);
+
+		slice = rest;
+	}
+};
+
+stride_rem! {
+	Rem0 0,
+	Rem1 1,
+	Rem2 2,
+	Rem3 3,
+	Rem4 4,
+	Rem5 5,
+	Rem6 6,
+	Rem7 7,
+	Rem8 8,
+	Rem9 9,
+}
+
+
+
 impl Toc {
 	#[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
 	#[must_use]
@@ -1334,6 +1442,97 @@ mod tests {
 	}
 
 	#[test]
+	fn t_parse_parity_data() {
+		let toc = Toc::from_cdtoc("F+96+4173+8BDF+C8C7+11443+15E6B+192F6+1DB52+21D82+26CD7+2B227+3084B+35C25+39A3F+3D63F+449EF+4E4AB").expect("Invalid TOC");
+		let xml = r#"
+		<entry confidence="322" crc32="b4d23c4c" hasparity="http://p.cuetools.net/66312" id="66312" npar="16" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti83FUPPUo4BoWh0Kypqj+EOM=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
+		<entry confidence="3" crc32="b4d23c4c" hasparity="http://p.cuetools.net/290640" id="290640" npar="8" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti8w==" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:269521" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
+		"#;
+		let lookup = CtdbLookup::from_xml(xml, &toc).expect("Failed to parse lookup.");
+		let entries = lookup.entries();
+		assert_eq!(entries.len(), 2);
+
+		// Parity data, two sizes.
+		let data16 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skel/ctdb-66312.bin");
+		let mut data16 = std::fs::read(&data16).expect("Unable to read ctdb-66312.bin.");
+		let data8 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skel/ctdb-290640.bin");
+		let data8 = std::fs::read(&data8).expect("Unable to read ctdb-290640.bin.");
+
+		// The first entry should match data16.
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
+		assert!(entries[0].parity_settings().parse_parity_data(&data8).is_none());
+
+		// The second entry should match data8.
+		assert!(entries[1].parity_settings().parse_parity_data(&data16).is_none());
+		assert!(entries[1].parity_settings().parse_parity_data(&data8).is_some());
+
+		// Sanity check: if we change a value, the match should break.
+		let first = data16[0];
+		if first == 0 { data16[0] = 1; }
+		else { data16[0] = 0; }
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_none());
+
+		// Back to normal.
+		data16[0] = first;
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
+
+		// Sanity check: if we change the length, the match should break.
+		let last = data16.pop().unwrap();
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_none());
+		data16.push(last);
+		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
+	}
+
+	#[test]
+	fn t_stride_rem() {
+		let toc = Toc::from_cdtoc("9+96+5766+A284+E600+11FE5+15913+19A98+1E905+240CB+26280").unwrap();
+		let len = toc.audio_leadout() - toc.audio_leadin();
+		assert_eq!(len, 156_138);
+		assert_eq!(
+		     CtdbStrideRem::from_sectors(len),
+		     CtdbStrideRem::Rem8,
+		);
+	}
+
+	#[test]
+	fn t_syndrome_confidence() {
+		let xml = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skel/ctdb.xml");
+		let xml = std::fs::read_to_string(&xml).expect("Unable to read CTDB XML.");
+
+		let toc = Toc::from_cdtoc("F+96+4173+8BDF+C8C7+11443+15E6B+192F6+1DB52+21D82+26CD7+2B227+3084B+35C25+39A3F+3D63F+449EF+4E4AB").expect("Invalid TOC");
+		let lookup = CtdbLookup::from_xml(&xml, &toc).expect("Failed to parse lookup.");
+		let entries = lookup.entries();
+
+		// The first entry has a bunch of matches.
+		assert_eq!(
+			entries[0].confidence(),
+			NonZeroU16::new(322).unwrap(),
+		);
+		assert_eq!(
+			entries[0].parity_settings(),
+			CtdbParitySettings::Npar16([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128]),
+		);
+		assert_eq!(
+			NonZeroU16::new(342),
+			lookup.syndrome_confidence(entries[0].parity_settings().syndrome()),
+		);
+
+		// The second entry shouldn't have any matches other than itself.
+		assert_eq!(
+			entries[1].confidence(),
+			NonZeroU16::new(3).unwrap(),
+		);
+		assert_eq!(
+			entries[1].parity_settings(),
+			CtdbParitySettings::Npar8([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306]),
+		);
+		assert_eq!(
+			Some(entries[1].confidence()),
+			lookup.syndrome_confidence(entries[1].parity_settings().syndrome()),
+		);
+	}
+
+	#[test]
 	fn t_syndrome_display() {
 		let toc = Toc::from_cdtoc("F+96+4173+8BDF+C8C7+11443+15E6B+192F6+1DB52+21D82+26CD7+2B227+3084B+35C25+39A3F+3D63F+449EF+4E4AB").expect("Invalid TOC");
 		let xml = r#"
@@ -1380,86 +1579,6 @@ mod tests {
 				ex,
 			);
 		}
-	}
-
-	#[test]
-	fn t_parse_parity_data() {
-		let toc = Toc::from_cdtoc("F+96+4173+8BDF+C8C7+11443+15E6B+192F6+1DB52+21D82+26CD7+2B227+3084B+35C25+39A3F+3D63F+449EF+4E4AB").expect("Invalid TOC");
-		let xml = r#"
-		<entry confidence="322" crc32="b4d23c4c" hasparity="http://p.cuetools.net/66312" id="66312" npar="16" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti83FUPPUo4BoWh0Kypqj+EOM=" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:-280921:320533" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
-		<entry confidence="3" crc32="b4d23c4c" hasparity="http://p.cuetools.net/290640" id="290640" npar="8" stride="5880" syndrome="P7wQVtwc6E1hkDMhoSti8w==" toc="0:16605:35657:51249:70573:89557:103008:121532:138476:158785:176529:198581:220047:235945:251305:269521" trackcrcs="4c6d94b1 bd133f68 2257c2e5 c76f2f32 accb72ec 409a6c7b 7a549620 06846dd1 d4765f63 88ca22a9 520e506c d548a07d bf186523 0d38d26e 118cf73e"/>
-		"#;
-		let lookup = CtdbLookup::from_xml(xml, &toc).expect("Failed to parse lookup.");
-		let entries = lookup.entries();
-		assert_eq!(entries.len(), 2);
-
-		// Parity data, two sizes.
-		let data16 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skel/ctdb-66312.bin");
-		let mut data16 = std::fs::read(&data16).expect("Unable to read ctdb-66312.bin.");
-		let data8 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skel/ctdb-290640.bin");
-		let data8 = std::fs::read(&data8).expect("Unable to read ctdb-290640.bin.");
-
-		// The first entry should match data16.
-		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
-		assert!(entries[0].parity_settings().parse_parity_data(&data8).is_none());
-
-		// The second entry should match data8.
-		assert!(entries[1].parity_settings().parse_parity_data(&data16).is_none());
-		assert!(entries[1].parity_settings().parse_parity_data(&data8).is_some());
-
-		// Sanity check: if we change a value, the match should break.
-		let first = data16[0];
-		if first == 0 { data16[0] = 1; }
-		else { data16[0] = 0; }
-		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_none());
-
-		// Back to normal.
-		data16[0] = first;
-		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
-
-		// Sanity check: if we change the length, the match should break.
-		let last = data16.pop().unwrap();
-		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_none());
-		data16.push(last);
-		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
-	}
-
-	#[test]
-	fn t_syndrome_confidence() {
-		let xml = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skel/ctdb.xml");
-		let xml = std::fs::read_to_string(&xml).expect("Unable to read CTDB XML.");
-
-		let toc = Toc::from_cdtoc("F+96+4173+8BDF+C8C7+11443+15E6B+192F6+1DB52+21D82+26CD7+2B227+3084B+35C25+39A3F+3D63F+449EF+4E4AB").expect("Invalid TOC");
-		let lookup = CtdbLookup::from_xml(&xml, &toc).expect("Failed to parse lookup.");
-		let entries = lookup.entries();
-
-		// The first entry has a bunch of matches.
-		assert_eq!(
-			entries[0].confidence(),
-			NonZeroU16::new(322).unwrap(),
-		);
-		assert_eq!(
-			entries[0].parity_settings(),
-			CtdbParitySettings::Npar16([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128]),
-		);
-		assert_eq!(
-			NonZeroU16::new(342),
-			lookup.syndrome_confidence(entries[0].parity_settings().syndrome()),
-		);
-
-		// The second entry shouldn't have any matches other than itself.
-		assert_eq!(
-			entries[1].confidence(),
-			NonZeroU16::new(3).unwrap(),
-		);
-		assert_eq!(
-			entries[1].parity_settings(),
-			CtdbParitySettings::Npar8([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306]),
-		);
-		assert_eq!(
-			Some(entries[1].confidence()),
-			lookup.syndrome_confidence(entries[1].parity_settings().syndrome()),
-		);
 	}
 
 	#[test]

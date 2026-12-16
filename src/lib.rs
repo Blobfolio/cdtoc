@@ -105,6 +105,7 @@ The optional `serde` crate feature can be enabled to expose de/serialization imp
 )]
 
 #![expect(clippy::doc_markdown, reason = "This gets annoying with names like MusicBrainz.")]
+#![expect(clippy::redundant_pub_crate, reason = "Unresolvable.")]
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
@@ -146,6 +147,7 @@ pub use ctdb::{
 	CtdbRawParityData,
 	CtdbTrackChecksums,
 };
+#[cfg(feature = "ctdb")] use ctdb::CtdbStrideRem;
 #[cfg(feature = "sha1")] pub use shab64::ShaB64;
 
 use dactyl::traits::HexToUnsigned;

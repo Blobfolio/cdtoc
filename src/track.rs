@@ -6,13 +6,12 @@ use crate::{
 	Duration,
 	lba_to_msf,
 };
+#[cfg(feature = "ctdb")] use crate::CtdbStrideRem;
+#[cfg(any(feature = "accuraterip", feature = "ctdb"))] use crate::SAMPLES_PER_SECTOR;
 use std::{
 	fmt,
 	range::legacy::Range,
 };
-
-#[cfg(any(feature = "accuraterip", feature = "ctdb"))]
-use crate::SAMPLES_PER_SECTOR;
 
 
 
@@ -30,11 +29,12 @@ pub struct Track {
 	/// # Track Position.
 	pos: TrackPosition,
 
+	#[cfg(feature = "ctdb")]
 	/// # Stride Remainder (Disc).
 	///
-	/// This holds the number of sectors between audio leadin and leadout that
+	/// This holds the number of sectors between audio lead-in and leadout that
 	/// don't divide nicely into CTDB's ten-sector stride.
-	stride_rem: StrideRem,
+	stride_rem: CtdbStrideRem,
 
 	/// # Sector Range: Start.
 	from: u32,
@@ -44,6 +44,10 @@ pub struct Track {
 }
 
 impl Track {
+	#[cfg_attr(
+		not(feature = "ctdb"),
+		expect(unused_variables, reason = "Usage is conditional."),
+	)]
 	#[must_use]
 	/// # New.
 	pub(super) const fn new(
@@ -56,7 +60,7 @@ impl Track {
 		Self {
 			num,
 			pos,
-			stride_rem: StrideRem::from_u32(total_sectors),
+			#[cfg(feature = "ctdb")] stride_rem: CtdbStrideRem::from_sectors(total_sectors),
 			from,
 			to,
 		}
@@ -64,6 +68,7 @@ impl Track {
 }
 
 impl Track {
+	#[cfg(feature = "ctdb")]
 	#[must_use]
 	/// # Const Equality.
 	///
@@ -75,7 +80,23 @@ impl Track {
 
 		num == b.num &&
 		TrackPosition::eq(pos, b.pos) &&
-		StrideRem::eq(stride_rem, b.stride_rem) &&
+		CtdbStrideRem::eq(stride_rem, b.stride_rem) &&
+		from == b.from &&
+		to == b.to
+	}
+
+	#[cfg(not(feature = "ctdb"))]
+	#[must_use]
+	/// # Const Equality.
+	///
+	/// Same as `a == b`, but const.
+	pub(crate) const fn eq(a: &Self, b: &Self) -> bool {
+		// Destructing is a cheap way to ensure that any future structural
+		// changes wind up reflected here too.
+		let Self { num, pos, from, to } = *a;
+
+		num == b.num &&
+		TrackPosition::eq(pos, b.pos) &&
 		from == b.from &&
 		to == b.to
 	}
@@ -366,7 +387,7 @@ impl Track {
 			// Return it if we got it.
 			if
 				(start == 0 && end == 0) ||
-				(start as u64) + (end as u64) + 1 < self.samples()
+				((start + end + SAMPLES_PER_SECTOR) as u64) < self.samples()
 			{
 				return Some((start, end));
 			}
@@ -382,9 +403,8 @@ impl Track {
 	#[must_use]
 	/// # CTDB Verification Coverage Gap(s).
 	///
-	/// CUETools verification skip the first and final few samples of
-	/// disc audio to account for stride and accessibility differences between
-	/// drives.
+	/// CUETools verification skips the first and final few samples of disc
+	/// audio to account for stride and drive accessibility differences.
 	///
 	/// This method returns the number of leading and trailing stereo samples,
 	/// if any, that need to be trimmed from the track when calculating its
@@ -447,7 +467,7 @@ impl Track {
 			// Return it if we got it.
 			if
 				(start == 0 && end == 0) ||
-				(start as u64) + (end as u64) + 1 < self.samples()
+				((start + end + SAMPLES_PER_SECTOR) as u64) < self.samples()
 			{
 				return Some((start, end));
 			}
@@ -750,102 +770,4 @@ impl TrackPosition {
 	/// assert!(! TrackPosition::Middle.is_last());
 	/// ```
 	pub const fn is_last(self) -> bool { matches!(self, Self::Last | Self::Only) }
-}
-
-
-
-/// # Helper: Stride Remainder.
-macro_rules! stride_rem {
-	( $( $k:ident $v:literal, )+ ) => (
-		#[repr(u8)]
-		#[derive(Debug, Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
-		/// # Stride Remainder.
-		///
-		/// This enum represents the different possible sector remainders
-		/// after dividing up the audio content by CTDB's ten-sector stride.
-		///
-		/// Explicit enumeration isn't too tedious for such a small range, and
-		/// will hopefully help the compiler work some magic.
-		enum StrideRem {
-			$(
-				#[doc = concat!("# Remainder `", stringify!($v), "`.")]
-				$k = $v,
-			)+
-		}
-
-		impl StrideRem {
-			/// # All Remainders.
-			const ALL: [Self; 10] = [ $( Self::$k, )+ ];
-
-			#[must_use]
-			/// # Const Equality.
-			///
-			/// Same as `a == b`, but const.
-			const fn eq(a: Self, b: Self) -> bool { (a as u8) == (b as u8) }
-
-			#[must_use]
-			/// # From `u32`.
-			const fn from_u32(src: u32) -> Self {
-				match src % 10 {
-					$( $v => StrideRem::$k, )+
-					_ => unreachable!(),
-				}
-			}
-
-			#[cfg(feature = "ctdb")]
-			#[must_use]
-			/// # Samples.
-			const fn samples(self) -> u16 { (self as u16) * SAMPLES_PER_SECTOR }
-		}
-	);
-}
-
-/// # Sanity Checks.
-const _: () = {
-	let mut slice = StrideRem::ALL.as_slice();
-
-	// First should be zero.
-	assert!(slice[0] as u8 == 0, "BUG: StrideRem::Invalid should be zero.");
-
-	while let [ next, rest @ .. ] = slice {
-		// Should equal itself.
-		assert!(
-			StrideRem::eq(*next, *next) &&
-			(rest.is_empty() || ! StrideRem::eq(*next, rest[0])),
-			"BUG: `TrackPosition::eq`",
-		);
-
-		// Variants should be sequantial.
-		assert!(
-			rest.is_empty() || (*next as u8) + 1 == (rest[0] as u8),
-			"BUG: `StrideRem` variants are not sequential.",
-		);
-
-		// Variants should be less than 10.
-		assert!(
-			(*next as u8) < 10,
-			"BUG: `StrideRem` variants must be 0..=9.",
-		);
-
-		// Test Round Trip.
-		assert!(
-			(*next as u8) == (StrideRem::from_u32(*next as u32) as u8),
-			"BUG: `StrideRem` to/from int roundtrip.",
-		);
-
-		slice = rest;
-	}
-};
-
-stride_rem! {
-	Rem0 0,
-	Rem1 1,
-	Rem2 2,
-	Rem3 3,
-	Rem4 4,
-	Rem5 5,
-	Rem6 6,
-	Rem7 7,
-	Rem8 8,
-	Rem9 9,
 }
