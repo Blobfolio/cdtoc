@@ -11,9 +11,9 @@
 * `Track::accuraterip_skip_len`
 * `Track::ctdb_skip_len`
 
-### Removed
+### Breaking
 
-* `Deserialize`/`Serialize` for `Track`
+* `Track` + `feature="ctdb"` has a new "stride_rem" member when de/serializing
 
 ### Changed
 

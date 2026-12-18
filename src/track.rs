@@ -24,23 +24,23 @@ use std::{
 /// It is the return value of [`Toc::audio_track`](crate::Toc::audio_track).
 pub struct Track {
 	/// # Track Number.
-	num: u8,
+	pub(super) num: u8,
 
 	/// # Track Position.
-	pos: TrackPosition,
+	pub(super) pos: TrackPosition,
 
 	#[cfg(feature = "ctdb")]
 	/// # Stride Remainder (Disc).
 	///
 	/// This holds the number of sectors between audio lead-in and leadout that
 	/// don't divide nicely into CTDB's ten-sector stride.
-	stride_rem: CtdbStrideRem,
+	pub(super) stride_rem: CtdbStrideRem,
 
 	/// # Sector Range: Start.
-	from: u32,
+	pub(super) from: u32,
 
 	/// # Sector Range: End (Exclusive).
-	to: u32,
+	pub(super) to: u32,
 }
 
 impl Track {

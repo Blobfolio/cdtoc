@@ -715,6 +715,18 @@ macro_rules! stride_rem {
 				(a as u8) == (b as u8)
 			}
 
+			#[cfg(feature = "serde")]
+			#[must_use]
+			/// # From `u8`.
+			///
+			/// Used only for de/serialization.
+			pub(super) const fn from_u8(rem: u8) -> Option<Self> {
+				match rem {
+					$( $v => Some(CtdbStrideRem::$k), )+
+					_ => None,
+				}
+			}
+
 			#[must_use]
 			/// # From Sectors.
 			///

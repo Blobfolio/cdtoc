@@ -5,15 +5,20 @@
 use crate::{
 	Duration,
 	Toc,
+	Track,
 	TrackPosition,
 };
 #[cfg(feature = "accuraterip")] use crate::AccurateRip;
 #[cfg(feature = "cddb")] use crate::Cddb;
+#[cfg(feature = "ctdb")] use crate::CtdbStrideRem;
 #[cfg(feature = "sha1")] use crate::ShaB64;
 use serde_core::{
 	de,
 	Deserialize,
-	ser,
+	ser::{
+		self,
+		SerializeStruct,
+	},
 	Serialize,
 };
 use std::fmt;
@@ -84,6 +89,26 @@ serialize_with!(Toc, to_string);
 deserialize_str_with!(TrackPosition, from_str);
 serialize_with!(TrackPosition, as_str);
 
+#[cfg(feature = "ctdb")]
+impl<'de> Deserialize<'de> for CtdbStrideRem {
+	#[inline]
+	fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+	where D: de::Deserializer<'de> {
+		u8::deserialize(deserializer)
+			.and_then(|v|
+				Self::from_u8(v)
+					.ok_or_else(|| de::Error::custom("stride remainders are 0..=9"))
+			)
+	}
+}
+
+#[cfg(feature = "ctdb")]
+impl Serialize for CtdbStrideRem {
+	#[inline]
+	fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+	where S: ser::Serializer { (*self as u8).serialize(serializer) }
+}
+
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 impl<'de> Deserialize<'de> for Duration {
 	#[inline]
@@ -98,6 +123,127 @@ impl Serialize for Duration {
 	#[inline]
 	fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
 	where S: ser::Serializer { self.0.serialize(serializer) }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+impl<'de> Deserialize<'de> for Track {
+	fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+	where D: de::Deserializer<'de> {
+		/// # Fields of Interest.
+		const FIELDS: &[&str] = &[
+			"num", "pos",
+			#[cfg(feature = "ctdb")] "stride_rem",
+			"from", "to",
+		];
+
+		/// # Visitor Instance.
+		struct TrackVisitor;
+
+		impl<'de> de::Visitor<'de> for TrackVisitor {
+			type Value = Track;
+
+			fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+				formatter.write_str("struct Track")
+			}
+
+			fn visit_seq<V>(self, mut seq: V) -> Result<Track, V::Error>
+			where V: de::SeqAccess<'de> {
+				let num = seq.next_element()?
+					.ok_or_else(|| de::Error::invalid_length(0, &self))?;
+				let pos = seq.next_element()?
+					.ok_or_else(|| de::Error::invalid_length(1, &self))?;
+
+				#[cfg(feature = "ctdb")]
+				let stride_rem = seq.next_element()?
+					.ok_or_else(|| de::Error::invalid_length(2, &self))?;
+
+				let from = seq.next_element()?
+					.ok_or_else(|| de::Error::invalid_length(
+						cfg_select! { feature = "ctdb" => 3, _ => 2, },
+						&self,
+					))?;
+				let to = seq.next_element()?
+					.ok_or_else(|| de::Error::invalid_length(
+						cfg_select! { feature = "ctdb" => 4, _ => 3, },
+						&self,
+					))?;
+
+				Ok(Track {
+					num,
+					pos,
+					#[cfg(feature = "ctdb")] stride_rem,
+					from,
+					to,
+				})
+			}
+
+			fn visit_map<V>(self, mut map: V) -> Result<Track, V::Error>
+			where V: de::MapAccess<'de> {
+				let mut num = None;
+				let mut pos = None;
+				#[cfg(feature = "ctdb")] let mut stride_rem = None;
+				let mut from = None;
+				let mut to = None;
+
+				/// # Helper: Accept or Reject Value.
+				macro_rules! set {
+					($var:ident, $name:literal) => (
+						if $var.is_none() { $var.replace(map.next_value()?); }
+						else { return Err(de::Error::duplicate_field($name)); }
+					);
+				}
+
+				while let Some(key) = map.next_key()? {
+					match key {
+						"num" => set!(num, "num"),
+						"pos" => set!(pos, "pos"),
+						#[cfg(feature = "ctdb")] "stride_rem" => set!(stride_rem, "stride_rem"),
+						"from" => set!(from, "from"),
+						"to" => set!(to, "to"),
+						_ => return Err(de::Error::unknown_field(key, FIELDS)),
+					}
+				}
+
+				let num = num.ok_or_else(|| de::Error::missing_field("num"))?;
+				let pos = pos.ok_or_else(|| de::Error::missing_field("pos"))?;
+
+				#[cfg(feature = "ctdb")]
+				let stride_rem = stride_rem.ok_or_else(|| de::Error::missing_field("stride_rem"))?;
+
+				let from = from.ok_or_else(|| de::Error::missing_field("from"))?;
+				let to = to.ok_or_else(|| de::Error::missing_field("to"))?;
+
+				Ok(Track {
+					num,
+					pos,
+					#[cfg(feature = "ctdb")] stride_rem,
+					from,
+					to,
+				})
+			}
+		}
+
+		deserializer.deserialize_struct("Track", FIELDS, TrackVisitor)
+	}
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+impl Serialize for Track {
+	fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+	where S: ser::Serializer {
+		let mut state = serializer.serialize_struct("Track", cfg_select! {
+			feature = "ctdb" => 5,
+			_ => 4,
+		})?;
+
+		state.serialize_field("num", &self.num)?;
+		state.serialize_field("pos", &self.pos)?;
+		#[cfg(feature = "ctdb")] state.serialize_field("stride_rem", &self.stride_rem)?;
+		state.serialize_field("from", &self.from)?;
+		state.serialize_field("to", &self.to)?;
+
+		state.end()
+	}
 }
 
 
@@ -155,5 +301,18 @@ mod tests {
 	fn serde_toc() {
 		let toc = Toc::from_cdtoc(TOC).expect("Invalid TOC.");
 		inout!(toc, Toc, "TOC");
+	}
+
+	#[test]
+	fn serde_tracks() {
+		let toc = Toc::from_cdtoc(TOC).expect("Invalid TOC.");
+		let tracks: Vec<Track> = toc.audio_tracks().collect();
+		inout!(tracks, Vec<Track>, "Track");
+
+		// Make sure HTOA tracks work out okay.
+		let toc = Toc::from_cdtoc("15+247E+2BEC+4AF4+7368+9704+B794+E271+110D0+12B7A+145C1+16CAF+195CF+1B40F+1F04A+21380+2362D+2589D+2793D+2A760+2DA32+300E1+32B46")
+			.expect("Mummies TOC failed.");
+		let htoa = toc.htoa().expect("Mummies HTOA failed.");
+		inout!(htoa, Track, "HTOA");
 	}
 }
