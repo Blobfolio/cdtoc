@@ -226,7 +226,7 @@ impl CtdbLookup {
 
 
 #[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
-#[derive(Debug, Clone, Eq, PartialEq)]
+#[derive(Debug, Clone, Eq, Hash, PartialEq)]
 /// # CUETools Database Lookup Entry.
 ///
 /// This struct holds the details for a single entry in a [CUETools Database](https://cue.tools/wiki/CUETools_Database)
@@ -408,7 +408,7 @@ impl CtdbLookupEntry {
 
 
 #[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
-#[derive(Debug, Clone, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug, Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
 /// # CUETools Parity Data.
 ///
 /// This struct holds parity data downloaded from the
@@ -529,10 +529,23 @@ impl CtdbParityData {
 	}
 }
 
+impl PartialEq<CtdbParityFingerprint> for CtdbParityData {
+	#[inline]
+	fn eq(&self, fingerprint: &CtdbParityFingerprint) -> bool {
+		self.npar() == fingerprint.npar() &&
+		self.fingerprint() == *fingerprint
+	}
+}
+
+impl PartialEq<CtdbParityData> for CtdbParityFingerprint {
+	#[inline]
+	fn eq(&self, data: &CtdbParityData) -> bool { data == self }
+}
+
 
 
 #[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
-#[derive(Debug, Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug, Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 /// # CUETools Parity Settings.
 ///
 /// This struct holds the parity size, stride, and syndrome data for a single
@@ -1515,6 +1528,8 @@ mod tests {
 		};
 
 		// Fingerprint should match.
+		assert_eq!(parsed16, entries[0].parity_fingerprint());
+		assert_eq!(entries[0].parity_fingerprint(), parsed16);
 		assert_eq!(parsed16.fingerprint(), entries[0].parity_fingerprint());
 
 		// Wrong size/data should fail to parse.
@@ -1526,6 +1541,8 @@ mod tests {
 		};
 
 		// Fingerprint should match.
+		assert_eq!(parsed8, entries[1].parity_fingerprint());
+		assert_eq!(entries[1].parity_fingerprint(), parsed8);
 		assert_eq!(parsed8.fingerprint(), entries[1].parity_fingerprint());
 
 		// Wrong size/data should fail to parse.

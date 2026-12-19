@@ -6,6 +6,8 @@
 ### New
 
 * impl `Display` for `TrackPosition`
+* impl `Hash` for `CtdbLookupEntry`, `CtdbParityData`, `CtdbParityFingerprint`
+* impl `PartialEq` for `CtdbParityData` <-> `CtdbParityFingerprint`
 * `CtdbParityData::fingerprint`
 * `CtdbParityData::npar`
 * `CtdbParityData::STRIDE`
