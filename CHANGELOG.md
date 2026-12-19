@@ -5,7 +5,8 @@
 
 ### New
 
-* impl `Display` for `TrackPosition`
+* impl `De`/`Serialize` for `CtdbLookup`, `CtdbLookupEntry`, `CtdbParityFingerprint`
+* impl `Display` for `CtdbParityFingerprint`, `TrackPosition`
 * impl `Hash` for `CtdbLookupEntry`, `CtdbParityData`, `CtdbParityFingerprint`
 * impl `PartialEq` for `CtdbParityData` <-> `CtdbParityFingerprint`
 * `CtdbParityData::fingerprint`
@@ -19,11 +20,11 @@
 
 * Rename `CtdbLookupEntry::parity_settings` to `CtdbLookupEntry::parity_fingerprint`
 * Rename `CtdbParitySettings` to `CtdbParityFingerprint`
-* `Track` + `feature="ctdb"` has a new "stride_rem" member when de/serializing
+* `Track` has a new "stride_rem" member when `feature="ctdb"`, making de/serialization incompatible with past releases
 
 ### Changed
 
-* Pass self by ref for `Track::bytes` and `Track::samples`
+* Take `&self` (instead of `self`) for `Track::bytes` and `Track::samples`
 * Improved documentation
 * Improved test coverage
 * Miscellaneous code cleanup and lints

@@ -21,6 +21,7 @@ use std::{
 		NonZeroU8,
 		NonZeroUsize,
 	},
+	str::FromStr,
 };
 
 
@@ -79,7 +80,7 @@ pub type CtdbTrackChecksums = BTreeMap<u32, NonZeroU16>;
 /// (Album metadata is not included.)
 pub struct CtdbLookup {
 	/// # Entries.
-	entries: Vec<CtdbLookupEntry>,
+	pub(super) entries: Vec<CtdbLookupEntry>,
 }
 
 impl CtdbLookup {
@@ -233,32 +234,32 @@ impl CtdbLookup {
 /// lookup.
 pub struct CtdbLookupEntry {
 	/// # Entry ID.
-	id: u64,
+	pub(super) id: u64,
 
 	/// # Match Confidence.
-	confidence: NonZeroU16,
+	pub(super) confidence: NonZeroU16,
 
 	/// # Has Parity?
 	///
 	/// If true, this record has an associated parity data file.
-	has_parity: bool,
+	pub(super) has_parity: bool,
 
 	/// # Parity Settings.
 	///
 	/// The entry `npar`, `stride`, and `syndrome`.
-	parity_fingerprint: CtdbParityFingerprint,
+	pub(super) parity_fingerprint: CtdbParityFingerprint,
 
 	/// # Album CRC.
 	///
 	/// The cumulative CRC32 of the entire album, equivalent to all the track
 	/// CRCs added together.
-	disc_checksum: u32,
+	pub(super) disc_checksum: u32,
 
 	/// # Track CRCs.
 	///
 	/// This holds a CRC32 for each track on the album, indexed by track number
 	/// (`n-1`).
-	track_checksums: Vec<u32>,
+	pub(super) track_checksums: Vec<u32>,
 }
 
 impl CtdbLookupEntry {
@@ -441,7 +442,7 @@ impl CtdbParityData {
 	/// Verify the length and syndrome of the [raw parity data](CtdbLookupEntry::parity_data_url),
 	/// returning it in the appropriate format — little endian `u16` — if
 	/// valid.
-	fn new(settings: &CtdbParityFingerprint, raw: &[u8]) -> Option<Self> {
+	fn new(fingerprint: &CtdbParityFingerprint, raw: &[u8]) -> Option<Self> {
 		/// # Verify and Convert.
 		fn verify_and_convert<const NPAR: usize, const DATA: usize>(
 			syndrome: &[u16; NPAR],
@@ -477,7 +478,7 @@ impl CtdbParityData {
 			else { None }
 		}
 
-		match settings {
+		match fingerprint {
 			CtdbParityFingerprint::Npar8(v) => verify_and_convert(v, raw).map(Self::Npar8),
 			CtdbParityFingerprint::Npar16(v) => verify_and_convert(v, raw).map(Self::Npar16),
 		}
@@ -551,7 +552,8 @@ impl PartialEq<CtdbParityData> for CtdbParityFingerprint {
 /// This struct holds the parity size, stride, and syndrome data for a single
 /// [CUETools Database](https://cue.tools/wiki/CUETools_Database) lookup entry.
 ///
-/// Instances are returned by [`CtdbLookupEntry::parity_fingerprint`].
+/// Instances are returned by [`CtdbLookupEntry::parity_fingerprint`] and
+/// [`CtdbParityFingerprint::from_str`].
 ///
 /// Note that only records with "npar" values of 8 and 16, and "stride" of
 /// 5880 are supported. (It's unclear if any other values are actually used?)
@@ -613,6 +615,18 @@ impl fmt::Display for CtdbParityFingerprint {
 			// Empty.
 			_ => { Ok(()) },
 		}
+	}
+}
+
+impl FromStr for CtdbParityFingerprint {
+	type Err = &'static str;
+
+	fn from_str(raw: &str) -> Result<Self, Self::Err> {
+		match raw.len() {
+			24 => Self::new(const { NonZeroU8::new(8).unwrap() },  raw),
+			44 => Self::new(const { NonZeroU8::new(16).unwrap() }, raw),
+			_ => None,
+		}.ok_or("invalid CTDB parity fingerprint")
 	}
 }
 
