@@ -6,6 +6,9 @@
 ### New
 
 * impl `Display` for `TrackPosition`
+* `CtdbParityData::fingerprint`
+* `CtdbParityData::npar`
+* `CtdbParityData::STRIDE`
 * `Toc::contains`
 * `Track::accuraterip_skip_len`
 * `Track::ctdb_skip_len`

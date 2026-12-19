@@ -429,6 +429,11 @@ pub enum CtdbParityData {
 }
 
 impl CtdbParityData {
+	/// # Stride.
+	///
+	/// The parity stride is always ten sectors worth of samples, `5880`.
+	pub const STRIDE: NonZeroU16 = CtdbParityFingerprint::STRIDE;
+
 	#[must_use]
 	/// # Parse Parity Data.
 	///
@@ -463,9 +468,9 @@ impl CtdbParityData {
 				.ok()?;
 
 			// Return it if the syndrome matches!
-			if syndrome.iter().copied()
-				.eq(out.iter().copied().step_by(usize::from(CtdbParityFingerprint::STRIDE.get()) * 2))
-			{
+			if syndrome.iter().copied().eq(
+				out.iter().copied().step_by(usize::from(CtdbParityFingerprint::STRIDE.get()) * 2)
+			) {
 				Some(out)
 			}
 			else { None }
@@ -476,7 +481,9 @@ impl CtdbParityData {
 			CtdbParityFingerprint::Npar16(v) => verify_and_convert(v, raw).map(Self::Npar16),
 		}
 	}
+}
 
+impl CtdbParityData {
 	#[must_use]
 	/// # As Slice.
 	///
@@ -486,6 +493,37 @@ impl CtdbParityData {
 		match self {
 			Self::Npar8(v) => v.as_slice(),
 			Self::Npar16(v) => v.as_slice(),
+		}
+	}
+
+	#[must_use]
+	/// # Parity Size.
+	///
+	/// Return the number of parity symbols, either eight or sixteen.
+	pub const fn npar(&self) -> NonZeroU8 {
+		match self {
+			Self::Npar8(_) =>  const { NonZeroU8::new(8).unwrap() },
+			Self::Npar16(_) => const { NonZeroU8::new(16).unwrap() },
+		}
+	}
+
+	#[must_use]
+	/// # Parity Fingerprint.
+	///
+	/// Generate and return the a fingerprint for the parity data, same as what
+	/// [`CtdbLookupEntry::parity_settings`] would have given you.
+	pub const fn fingerprint(&self) -> CtdbParityFingerprint {
+		match self {
+			Self::Npar8(v) => CtdbParityFingerprint::Npar8([
+				v[0],      v[11_760], v[23_520], v[35_280],
+				v[47_040], v[58_800], v[70_560], v[82_320],
+			]),
+			Self::Npar16(v) => CtdbParityFingerprint::Npar16([
+				v[0],       v[11_760],  v[23_520],  v[35_280],
+				v[47_040],  v[58_800],  v[70_560],  v[82_320],
+				v[94_080],  v[105_840], v[117_600], v[129_360],
+				v[141_120], v[152_880], v[164_640], v[176_400],
+			]),
 		}
 	}
 }
@@ -1471,12 +1509,28 @@ mod tests {
 		let data8 = std::fs::read(&data8).expect("Unable to read ctdb-290640.bin.");
 
 		// The first entry should match data16.
-		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
+		let Some(parsed16) = entries[0].parity_settings().parse_parity_data(&data16) else {
+			panic!("Failed to parse npar16 parity data.");
+		};
+
+		// Fingerprint should match.
+		assert_eq!(parsed16.fingerprint(), entries[0].parity_settings());
+
+		// Wrong size/data should fail to parse.
 		assert!(entries[0].parity_settings().parse_parity_data(&data8).is_none());
 
 		// The second entry should match data8.
+		let Some(parsed8) = entries[1].parity_settings().parse_parity_data(&data8) else {
+			panic!("Failed to parse npar8 parity data.");
+		};
+
+		// Fingerprint should match.
+		assert_eq!(parsed8.fingerprint(), entries[1].parity_settings());
+
+		// Wrong size/data should fail to parse.
 		assert!(entries[1].parity_settings().parse_parity_data(&data16).is_none());
-		assert!(entries[1].parity_settings().parse_parity_data(&data8).is_some());
+
+
 
 		// Sanity check: if we change a value, the match should break.
 		let first = data16[0];
