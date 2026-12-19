@@ -655,7 +655,7 @@ impl CtdbParityFingerprint {
 	/// Return the number of parity symbols, either eight or sixteen.
 	pub const fn npar(&self) -> NonZeroU8 {
 		match self {
-			Self::Npar8(_) => const { NonZeroU8::new(8).unwrap() },
+			Self::Npar8(_) =>  const { NonZeroU8::new(8).unwrap() },
 			Self::Npar16(_) => const { NonZeroU8::new(16).unwrap() },
 		}
 	}
@@ -732,125 +732,6 @@ macro_rules! eq_slice {
 eq_slice! {
 	CtdbParityData,        as_slice,
 	CtdbParityFingerprint, syndrome,
-}
-
-
-
-/// # Helper: Stride Remainder.
-macro_rules! stride_rem {
-	( $( $k:ident $v:literal, )+ ) => (
-		#[repr(u8)]
-		#[derive(Debug, Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
-		/// # CTDB Stride Remainder.
-		///
-		/// This enum is used to compactly represent the number of audio
-		/// sectors on a disc that can't be divided evenly into CTDB's
-		/// ten-sector stride.
-		///
-		/// (Possible values range from `0..=9`.)
-		pub(super) enum CtdbStrideRem {
-			$(
-				#[doc = concat!("# Remainder `", stringify!($v), "`.")]
-				$k = $v,
-			)+
-		}
-
-		impl CtdbStrideRem {
-			/// # All Remainders.
-			const ALL: [Self; 10] = [ $( Self::$k, )+ ];
-
-			#[must_use]
-			/// # Const Equality.
-			///
-			/// Same as `a == b`, but const.
-			pub(super) const fn eq(a: Self, b: Self) -> bool {
-				(a as u8) == (b as u8)
-			}
-
-			#[cfg(feature = "serde")]
-			#[must_use]
-			/// # From `u8`.
-			///
-			/// Used only for de/serialization.
-			pub(super) const fn from_u8(rem: u8) -> Option<Self> {
-				match rem {
-					$( $v => Some(CtdbStrideRem::$k), )+
-					_ => None,
-				}
-			}
-
-			#[must_use]
-			/// # From Sectors.
-			///
-			/// Calculate and return a new remainder given the total number of
-			/// sectors.
-			pub(super) const fn from_sectors(total: u32) -> Self {
-				match total % 10 {
-					$( $v => CtdbStrideRem::$k, )+
-					_ => unreachable!(),
-				}
-			}
-
-			#[cfg(feature = "ctdb")]
-			#[must_use]
-			/// # Samples.
-			///
-			/// Return the remainder in stereo samples (instead of sectors).
-			pub(super) const fn samples(self) -> u16 {
-				(self as u16) * SAMPLES_PER_SECTOR
-			}
-		}
-	);
-}
-
-/// # Sanity Checks.
-const _: () = {
-	let mut slice = CtdbStrideRem::ALL.as_slice();
-
-	// First should be zero.
-	assert!(slice[0] as u8 == 0, "BUG: CtdbStrideRem::Invalid should be zero.");
-
-	while let [ next, rest @ .. ] = slice {
-		// Should equal itself.
-		assert!(
-			CtdbStrideRem::eq(*next, *next) &&
-			(rest.is_empty() || ! CtdbStrideRem::eq(*next, rest[0])),
-			"BUG: `TrackPosition::eq`",
-		);
-
-		// Variants should be sequantial.
-		assert!(
-			rest.is_empty() || (*next as u8) + 1 == (rest[0] as u8),
-			"BUG: `CtdbStrideRem` variants are not sequential.",
-		);
-
-		// Variants should be less than 10.
-		assert!(
-			(*next as u8) < 10,
-			"BUG: `CtdbStrideRem` variants must be 0..=9.",
-		);
-
-		// Test Round Trip.
-		assert!(
-			(*next as u8) == (CtdbStrideRem::from_sectors(*next as u32) as u8),
-			"BUG: `CtdbStrideRem` to/from int roundtrip.",
-		);
-
-		slice = rest;
-	}
-};
-
-stride_rem! {
-	Rem0 0,
-	Rem1 1,
-	Rem2 2,
-	Rem3 3,
-	Rem4 4,
-	Rem5 5,
-	Rem6 6,
-	Rem7 7,
-	Rem8 8,
-	Rem9 9,
 }
 
 
@@ -1015,6 +896,220 @@ impl Toc {
 			Err(TocError::NoChecksums),
 			|v| Ok(v.track_checksums())
 		)
+	}
+}
+
+
+
+/// # Helper: Stride Remainder.
+macro_rules! stride_rem {
+	( $( $k:ident $v:literal, )+ ) => (
+		#[repr(u8)]
+		#[derive(Debug, Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+		/// # CTDB Stride Remainder.
+		///
+		/// This enum is used to compactly represent the number of audio
+		/// sectors on a disc that can't be divided evenly into CTDB's
+		/// ten-sector stride.
+		///
+		/// (Possible values range from `0..=9`.)
+		pub(super) enum CtdbStrideRem {
+			$(
+				#[doc = concat!("# Remainder `", stringify!($v), "`.")]
+				$k = $v,
+			)+
+		}
+
+		impl CtdbStrideRem {
+			/// # All Remainders.
+			const ALL: [Self; 10] = [ $( Self::$k, )+ ];
+
+			#[must_use]
+			/// # Const Equality.
+			///
+			/// Same as `a == b`, but const.
+			pub(super) const fn eq(a: Self, b: Self) -> bool {
+				(a as u8) == (b as u8)
+			}
+
+			#[cfg(feature = "serde")]
+			#[must_use]
+			/// # From `u8`.
+			///
+			/// Used only for de/serialization.
+			pub(super) const fn from_u8(rem: u8) -> Option<Self> {
+				match rem {
+					$( $v => Some(CtdbStrideRem::$k), )+
+					_ => None,
+				}
+			}
+
+			#[must_use]
+			/// # From Sectors.
+			///
+			/// Calculate and return a new remainder given the total number of
+			/// sectors.
+			pub(super) const fn from_sectors(total: u32) -> Self {
+				match total % 10 {
+					$( $v => CtdbStrideRem::$k, )+
+					_ => unreachable!(),
+				}
+			}
+
+			#[cfg(feature = "ctdb")]
+			#[must_use]
+			/// # Samples.
+			///
+			/// Return the remainder in stereo samples (instead of sectors).
+			pub(super) const fn samples(self) -> u16 {
+				(self as u16) * SAMPLES_PER_SECTOR
+			}
+		}
+	);
+}
+
+/// # Sanity Checks.
+const _: () = {
+	let mut slice = CtdbStrideRem::ALL.as_slice();
+
+	// First should be zero.
+	assert!(slice[0] as u8 == 0, "BUG: CtdbStrideRem::Invalid should be zero.");
+
+	while let [ next, rest @ .. ] = slice {
+		// Should equal itself.
+		assert!(
+			CtdbStrideRem::eq(*next, *next) &&
+			(rest.is_empty() || ! CtdbStrideRem::eq(*next, rest[0])),
+			"BUG: `TrackPosition::eq`",
+		);
+
+		// Variants should be sequantial.
+		assert!(
+			rest.is_empty() || (*next as u8) + 1 == (rest[0] as u8),
+			"BUG: `CtdbStrideRem` variants are not sequential.",
+		);
+
+		// Variants should be less than 10.
+		assert!(
+			(*next as u8) < 10,
+			"BUG: `CtdbStrideRem` variants must be 0..=9.",
+		);
+
+		// Test Round Trip.
+		assert!(
+			(*next as u8) == (CtdbStrideRem::from_sectors(*next as u32) as u8),
+			"BUG: `CtdbStrideRem` to/from int roundtrip.",
+		);
+
+		slice = rest;
+	}
+};
+
+stride_rem! {
+	Rem0 0,
+	Rem1 1,
+	Rem2 2,
+	Rem3 3,
+	Rem4 4,
+	Rem5 5,
+	Rem6 6,
+	Rem7 7,
+	Rem8 8,
+	Rem9 9,
+}
+
+
+
+/// # XML Entry Iterator.
+///
+/// This is a simple and naive XML "parser" for CTDB lookup responses, yielding
+/// the "<entry …/>" matches therein. It would fail miserably were the data
+/// more haphazardly formatted, but for our purposes, more robust parsing is
+/// out of scope.
+struct XmlEntries<'a>(&'a str);
+
+impl<'a> XmlEntries<'a> {
+	/// # New.
+	const fn new(src: &'a str) -> Self { Self(src) }
+}
+
+impl<'a> Iterator for XmlEntries<'a> {
+	type Item = &'a str;
+
+	fn next(&mut self) -> Option<Self::Item> {
+		// Find the start of the next entry, if any, and chop self to that.
+		let start = self.0.find("<entry ")?;
+		self.0 = &self.0[start..];
+
+		// Find the close and split again.
+		let end = self.0.find("/>")?;
+		let (next, rest) = self.0.split_at(end + 2);
+		self.0 = rest;
+
+		// There shouldn't be any '<' characters in our tag other than the
+		// opening one. If there are, drop the stub and recurse.
+		if next.chars().skip(1).any(|v| v == '<') {
+			std::hint::cold_path();
+			return self.next();
+		}
+
+		Some(next)
+	}
+}
+
+
+
+/// # XML Attribute Iterator.
+///
+/// This is a simple and naive XML "parser" for CTDB entry lines, yielding
+/// key/value pairs. It would fail miserably were the data more haphazardly
+/// formatted, but for our purposes, anything more robust would be overkill.
+struct XmlAttributes<'a>(&'a str);
+
+impl<'a> XmlAttributes<'a> {
+	/// # New.
+	fn new(line: &'a str) -> Option<Self> {
+		if
+			let Some(line) = line.trim().strip_prefix("<entry ") &&
+			let Some(line) = line.strip_suffix("/>") &&
+			line.is_ascii()
+		{
+			Some(Self(line.trim()))
+		}
+		// We're extracting tags based on the same prefix/suffix, so this
+		// shouldn't fail.
+		else {
+			std::hint::cold_path();
+			None
+		}
+	}
+}
+
+impl<'a> Iterator for XmlAttributes<'a> {
+	type Item = (&'a str, &'a str);
+
+	fn next(&mut self) -> Option<Self::Item> {
+		// Equal signs can be inside quoted values, but the _first_ should
+		// always correspond to a key=value.
+		let (k, rest) = self.0.split_once('=')?;
+
+		// Without going overboard, let's make sure the key is ASCII
+		// alphanumeric, '_', or ':'.
+		let k = k.trim_end();
+		if k.is_empty() || ! k.chars().all(|c| matches!(c, '0'..='9' | 'A'..='Z' | 'a'..='z' | '_' | ':')) {
+			return None;
+		}
+
+		// All values should be quoted.
+		let rest = rest.trim_start().strip_prefix('"')?;
+		let (v, rest) = rest.split_once('"')?;
+		let v = v.trim_end();
+
+		// Reset the internal string to the remainder.
+		self.0 = rest.trim_start();
+
+		// Return the key and value.
+		Some((k, v))
 	}
 }
 
@@ -1241,101 +1336,6 @@ fn verify_toc_loose(raw: &str, toc: &Toc) -> bool {
 
 	// Unless there should have been more tracks, we matched!
 	tracks.next().is_none()
-}
-
-
-
-/// # XML Entry Iterator.
-///
-/// This is a simple and naive XML "parser" for CTDB lookup responses, yielding
-/// the "<entry …/>" matches therein. It would fail miserably were the data
-/// more haphazardly formatted, but for our purposes, more robust parsing is
-/// out of scope.
-struct XmlEntries<'a>(&'a str);
-
-impl<'a> XmlEntries<'a> {
-	/// # New.
-	const fn new(src: &'a str) -> Self { Self(src) }
-}
-
-impl<'a> Iterator for XmlEntries<'a> {
-	type Item = &'a str;
-
-	fn next(&mut self) -> Option<Self::Item> {
-		// Find the start of the next entry, if any, and chop self to that.
-		let start = self.0.find("<entry ")?;
-		self.0 = &self.0[start..];
-
-		// Find the close and split again.
-		let end = self.0.find("/>")?;
-		let (next, rest) = self.0.split_at(end + 2);
-		self.0 = rest;
-
-		// There shouldn't be any '<' characters in our tag other than the
-		// opening one. If there are, drop the stub and recurse.
-		if next.chars().skip(1).any(|v| v == '<') {
-			std::hint::cold_path();
-			return self.next();
-		}
-
-		Some(next)
-	}
-}
-
-
-
-/// # XML Attribute Iterator.
-///
-/// This is a simple and naive XML "parser" for CTDB entry lines, yielding
-/// key/value pairs. It would fail miserably were the data more haphazardly
-/// formatted, but for our purposes, anything more robust would be overkill.
-struct XmlAttributes<'a>(&'a str);
-
-impl<'a> XmlAttributes<'a> {
-	/// # New.
-	fn new(line: &'a str) -> Option<Self> {
-		if
-			let Some(line) = line.trim().strip_prefix("<entry ") &&
-			let Some(line) = line.strip_suffix("/>") &&
-			line.is_ascii()
-		{
-			Some(Self(line.trim()))
-		}
-		// We're extracting tags based on the same prefix/suffix, so this
-		// shouldn't fail.
-		else {
-			std::hint::cold_path();
-			None
-		}
-	}
-}
-
-impl<'a> Iterator for XmlAttributes<'a> {
-	type Item = (&'a str, &'a str);
-
-	fn next(&mut self) -> Option<Self::Item> {
-		// Equal signs can be inside quoted values, but the _first_ should
-		// always correspond to a key=value.
-		let (k, rest) = self.0.split_once('=')?;
-
-		// Without going overboard, let's make sure the key is ASCII
-		// alphanumeric, '_', or ':'.
-		let k = k.trim_end();
-		if k.is_empty() || ! k.chars().all(|c| matches!(c, '0'..='9' | 'A'..='Z' | 'a'..='z' | '_' | ':')) {
-			return None;
-		}
-
-		// All values should be quoted.
-		let rest = rest.trim_start().strip_prefix('"')?;
-		let (v, rest) = rest.split_once('"')?;
-		let v = v.trim_end();
-
-		// Reset the internal string to the remainder.
-		self.0 = rest.trim_start();
-
-		// Return the key and value.
-		Some((k, v))
-	}
 }
 
 
