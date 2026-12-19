@@ -2,7 +2,10 @@
 # CDTOC: Time
 */
 
-use crate::TocError;
+use crate::{
+	SAMPLES_PER_SECTOR,
+	TocError,
+};
 use dactyl::{
 	NiceElapsed,
 	NiceFloat,
@@ -26,9 +29,6 @@ use std::{
 };
 
 
-
-/// # Samples Per Sector.
-const SAMPLES_PER_SECTOR: u64 = 588;
 
 /// # Sectors Per Second.
 const SECTORS_PER_SECOND: u64 = 75;
@@ -219,8 +219,8 @@ impl Duration {
 	/// This will return an error if the sample count is not evenly divisible
 	/// by `588`, the number of samples-per-sector for a standard audio CD.
 	pub const fn from_cdda_samples(total_samples: u64) -> Result<Self, TocError> {
-		let out = total_samples.wrapping_div(SAMPLES_PER_SECTOR);
-		if total_samples.is_multiple_of(SAMPLES_PER_SECTOR) { Ok(Self(out)) }
+		let out = total_samples.wrapping_div(SAMPLES_PER_SECTOR as u64);
+		if total_samples.is_multiple_of(SAMPLES_PER_SECTOR as u64) { Ok(Self(out)) }
 		else { Err(TocError::CDDASampleCount) }
 	}
 
@@ -320,7 +320,7 @@ impl Duration {
 	///     5_073_852,
 	/// );
 	/// ```
-	pub const fn samples(self) -> u64 { self.0 * SAMPLES_PER_SECTOR }
+	pub const fn samples(self) -> u64 { self.0 * (SAMPLES_PER_SECTOR as u64) }
 
 	#[must_use]
 	/// # Seconds + Frames.

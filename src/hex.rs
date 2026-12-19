@@ -7,7 +7,6 @@ perform better than fancier ones leveraging SIMD-type optimizations, etc.
 Easy enough since we only need to convert `u8` and `u32`…
 */
 
-#![expect(clippy::redundant_pub_crate, reason = "Unresolvable.")]
 #![expect(clippy::inline_always, reason = "For performance.")]
 
 

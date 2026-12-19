@@ -1,6 +1,39 @@
 # Changelog
 
 
+## [0.17.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.17.0) - 2026-12-19
+
+### New
+
+* impl `De`/`Serialize` for `CtdbLookup`, `CtdbLookupEntry`, `CtdbParityFingerprint`
+* impl `Display` for `CtdbParityFingerprint`, `TrackPosition`
+* impl `Hash` for `CtdbLookupEntry`, `CtdbParityData`, `CtdbParityFingerprint`
+* impl `PartialEq` for `CtdbParityData` <-> `CtdbParityFingerprint`
+* `CtdbParityData::fingerprint`
+* `CtdbParityData::from_bytes`
+* `CtdbParityData::npar`
+* `CtdbParityData::STRIDE`
+* `CtdbLookupEntry::npar`
+* `CtdbLookupEntry::STRIDE`
+* `CtdbLookupEntry::syndrome`
+* `Toc::contains`
+* `Track::accuraterip_skip_len`
+* `Track::ctdb_skip_len`
+
+### Breaking
+
+* Rename `CtdbLookupEntry::parity_settings` to `CtdbLookupEntry::parity_fingerprint`
+* Rename `CtdbParitySettings` to `CtdbParityFingerprint`
+* `Track` has a new "stride_rem" member when `feature="ctdb"`, making de/serialization incompatible with past releases
+
+### Changed
+
+* Take `&self` (instead of `self`) for `Track::bytes` and `Track::samples`
+* Improved documentation
+* Improved test coverage
+* Miscellaneous code cleanup and lints
+
+
 ## [0.16.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.16.0) - 2026-11-28
 
 ### New

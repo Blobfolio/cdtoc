@@ -6,7 +6,12 @@ use crate::{
 	Duration,
 	lba_to_msf,
 };
-use std::range::legacy::Range;
+#[cfg(feature = "ctdb")] use crate::CtdbStrideRem;
+#[cfg(any(feature = "accuraterip", feature = "ctdb"))] use crate::SAMPLES_PER_SECTOR;
+use std::{
+	fmt,
+	range::legacy::Range,
+};
 
 
 
@@ -24,11 +29,77 @@ pub struct Track {
 	/// # Track Position.
 	pub(super) pos: TrackPosition,
 
+	#[cfg(feature = "ctdb")]
+	/// # Stride Remainder (Disc).
+	///
+	/// This holds the number of sectors between audio lead-in and leadout that
+	/// don't divide nicely into CTDB's ten-sector stride.
+	pub(super) stride_rem: CtdbStrideRem,
+
 	/// # Sector Range: Start.
 	pub(super) from: u32,
 
 	/// # Sector Range: End (Exclusive).
 	pub(super) to: u32,
+}
+
+impl Track {
+	#[cfg_attr(
+		not(feature = "ctdb"),
+		expect(unused_variables, reason = "Usage is conditional."),
+	)]
+	#[must_use]
+	/// # New.
+	pub(super) const fn new(
+		num: u8,
+		pos: TrackPosition,
+		from: u32,
+		to: u32,
+		total_sectors: u32,
+	) -> Self {
+		Self {
+			num,
+			pos,
+			#[cfg(feature = "ctdb")] stride_rem: CtdbStrideRem::from_sectors(total_sectors),
+			from,
+			to,
+		}
+	}
+}
+
+impl Track {
+	#[cfg(feature = "ctdb")]
+	#[must_use]
+	/// # Const Equality.
+	///
+	/// Same as `a == b`, but const.
+	pub(crate) const fn eq(a: &Self, b: &Self) -> bool {
+		// Destructing is a cheap way to ensure that any future structural
+		// changes wind up reflected here too.
+		let Self { num, pos, stride_rem, from, to } = *a;
+
+		num == b.num &&
+		TrackPosition::eq(pos, b.pos) &&
+		CtdbStrideRem::eq(stride_rem, b.stride_rem) &&
+		from == b.from &&
+		to == b.to
+	}
+
+	#[cfg(not(feature = "ctdb"))]
+	#[must_use]
+	/// # Const Equality.
+	///
+	/// Same as `a == b`, but const.
+	pub(crate) const fn eq(a: &Self, b: &Self) -> bool {
+		// Destructing is a cheap way to ensure that any future structural
+		// changes wind up reflected here too.
+		let Self { num, pos, from, to } = *a;
+
+		num == b.num &&
+		TrackPosition::eq(pos, b.pos) &&
+		from == b.from &&
+		to == b.to
+	}
 }
 
 impl Track {
@@ -49,7 +120,7 @@ impl Track {
 	///     20_295_408,
 	/// );
 	/// ```
-	pub const fn bytes(self) -> u64 { self.sectors() as u64 * 2352 }
+	pub const fn bytes(&self) -> u64 { self.sectors() as u64 * 2352 }
 
 	#[must_use]
 	/// # Duration.
@@ -184,7 +255,7 @@ impl Track {
 	///     5_073_852,
 	/// );
 	/// ```
-	pub const fn samples(self) -> u64 { self.duration().samples() }
+	pub const fn samples(&self) -> u64 { self.duration().samples() }
 
 	#[must_use]
 	/// # Sector Size.
@@ -246,18 +317,180 @@ impl Track {
 	}
 }
 
+#[cfg(feature = "accuraterip")]
+#[cfg_attr(docsrs, doc(cfg(feature = "accuraterip")))]
+impl Track {
+	#[must_use]
+	/// # AccurateRip Verification Coverage Gap(s).
+	///
+	/// AccurateRip verification skips the first and final few samples of
+	/// disc audio to account for accessibility differences between drives.
+	///
+	/// This method returns the number of leading and trailing stereo samples,
+	/// if any, that need to be skipped when calculating the track's V1 and V2
+	/// checksums.
+	///
+	/// Returns `None` if the track is HTOA or too short for verification.
+	///
+	/// ## Examples
+	///
+	/// ```
+	/// use cdtoc::Toc;
+	///
+	/// let toc = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	///
+	/// // HTOA are not verifiable.
+	/// let htoa = toc.htoa().unwrap();
+	/// assert!(htoa.accuraterip_skip_len().is_none());
+	///
+	/// // Everything else generally is.
+	/// let mut tracks = toc.audio_tracks();
+	/// assert_eq!(
+	///     tracks.next().unwrap().accuraterip_skip_len(),
+	///     Some((2939, 0)), // The first loses a fixed amount off the top.
+	/// );
+	/// assert_eq!(
+	///     tracks.next().unwrap().accuraterip_skip_len(),
+	///     Some((0, 0)),    // Full coverage.
+	/// );
+	/// assert_eq!(
+	///     tracks.next().unwrap().accuraterip_skip_len(),
+	///     Some((0, 0)),    // Full coverage.
+	/// );
+	/// assert_eq!(
+	///     tracks.next().unwrap().accuraterip_skip_len(),
+	///     Some((0, 2940)), // The last loses a fixed amount off the end.
+	/// );
+	/// # assert!(tracks.next().is_none());
+	///
+	/// // A single-track disc's single track loses out on both ends.
+	/// let toc = Toc::from_cdtoc("1+96+51A59").unwrap();
+	/// let track = toc.audio_track(1).unwrap();
+	/// assert_eq!(
+	///     track.accuraterip_skip_len(),
+	///     Some((2939, 2940)),
+	/// );
+	/// ```
+	pub const fn accuraterip_skip_len(&self) -> Option<(u16, u16)> {
+		/// # Five Sectors in Samples.
+		const FIVE: u16 = SAMPLES_PER_SECTOR * 5;
+
+		let pos = self.position();
+		if pos.is_valid() {
+			let start =
+				if pos.is_first() { FIVE - 1 }
+				else { 0 };
+			let end =
+				if pos.is_last() { FIVE }
+				else { 0 };
+
+			// Return it if we got it.
+			if
+				(start == 0 && end == 0) ||
+				((start + end + SAMPLES_PER_SECTOR) as u64) < self.samples()
+			{
+				return Some((start, end));
+			}
+		}
+
+		None
+	}
+}
+
+#[cfg(feature = "ctdb")]
+#[cfg_attr(docsrs, doc(cfg(feature = "ctdb")))]
+impl Track {
+	#[must_use]
+	/// # CTDB Verification Coverage Gap(s).
+	///
+	/// CUETools verification skips the first and final few samples of disc
+	/// audio to account for stride and drive accessibility differences.
+	///
+	/// This method returns the number of leading and trailing stereo samples,
+	/// if any, that need to be trimmed from the track when calculating its
+	/// CRC32 checksum.
+	///
+	/// Returns `None` if the track is HTOA or too short for verification.
+	///
+	/// ## Examples
+	///
+	/// ```
+	/// use cdtoc::Toc;
+	///
+	/// let toc = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	///
+	/// // HTOA are not verifiable.
+	/// let htoa = toc.htoa().unwrap();
+	/// assert!(htoa.ctdb_skip_len().is_none());
+	///
+	/// // Everything else generally is.
+	/// let mut tracks = toc.audio_tracks();
+	/// assert_eq!(
+	///     tracks.next().unwrap().ctdb_skip_len(),
+	///     Some((5880, 0)), // The first loses a fixed amount off the top.
+	/// );
+	/// assert_eq!(
+	///     tracks.next().unwrap().ctdb_skip_len(),
+	///     Some((0, 0)),    // Full coverage.
+	/// );
+	/// assert_eq!(
+	///     tracks.next().unwrap().ctdb_skip_len(),
+	///     Some((0, 0)),    // Full coverage.
+	/// );
+	/// assert_eq!(
+	///     tracks.next().unwrap().ctdb_skip_len(),
+	///     Some((0, 5880)), // The last loses a variable amount off the end.
+	/// );
+	/// # assert!(tracks.next().is_none());
+	///
+	/// // A single-track disc's single track loses out on both ends.
+	/// let toc = Toc::from_cdtoc("1+96+51A59").unwrap();
+	/// let track = toc.audio_track(1).unwrap();
+	/// assert_eq!(
+	///     track.ctdb_skip_len(),
+	///     Some((5880, 8820)),
+	/// );
+	/// ```
+	pub const fn ctdb_skip_len(&self) -> Option<(u16, u16)> {
+		/// # Ten Sectors in Samples.
+		const TEN: u16 = SAMPLES_PER_SECTOR * 10;
+
+		let pos = self.position();
+		if pos.is_valid() {
+			let start =
+				if pos.is_first() { TEN }
+				else { 0 };
+			let end =
+				if pos.is_last() { TEN + self.stride_rem.samples() }
+				else { 0 };
+
+			// Return it if we got it.
+			if
+				(start == 0 && end == 0) ||
+				((start + end + SAMPLES_PER_SECTOR) as u64) < self.samples()
+			{
+				return Some((start, end));
+			}
+		}
+
+		None
+	}
+}
+
 
 
 #[derive(Debug)]
 /// # Audio Tracks Iterator.
 ///
-/// This is an iterator of [`Track`] details for a given [`Toc`](crate::Toc).
-///
-/// It is the return value of [`Toc::audio_tracks`](crate::Toc::audio_tracks).
+/// This is an iterator of [`Track`] details for a given [`Toc`](crate::Toc),
+/// returned by [`Toc::audio_tracks`](crate::Toc::audio_tracks).
 pub struct Tracks<'a> {
 	#[expect(clippy::struct_field_names, reason = "They're tracks!")]
 	/// # All Tracks.
 	tracks: &'a [u32],
+
+	/// # Leadin.
+	leadin: u32,
 
 	/// # Leadout.
 	leadout: u32,
@@ -285,7 +518,8 @@ impl Iterator for Tracks<'_> {
 			else { self.leadout };
 
 		self.pos += 1;
-		Some(Track { num, pos, from, to })
+
+		Some(Track::new(num, pos, from, to, self.leadout - self.leadin))
 	}
 
 	#[inline]
@@ -304,39 +538,125 @@ impl std::iter::FusedIterator for Tracks<'_> {}
 
 impl<'a> Tracks<'a> {
 	/// # New.
-	pub(super) const fn new(tracks: &'a [u32], leadout: u32) -> Self {
-		Self { tracks, leadout, pos: 0 }
+	pub(super) const fn new(tracks: &'a [u32], leadin: u32, leadout: u32) -> Self {
+		Self { tracks, leadin, leadout, pos: 0 }
 	}
 }
 
 
 
-#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
-/// # Track Position.
-///
-/// This enum is used to differentiate between first, middle, and final track
-/// positions within the context of a given table of contents.
-///
-/// Variants of this type are returned by [`Track::position`].
-pub enum TrackPosition {
+/// # Helper: Positions.
+macro_rules! pos {
+	( $( $( #[doc = $doc:expr] )+ $k:ident $v:literal $str:literal $bytes:literal, )+ ) => (
+		#[repr(u8)]
+		#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
+		/// # Track Position.
+		///
+		/// This enum is used to differentiate between first, middle, and final track
+		/// positions within the context of a given table of contents.
+		///
+		/// Variants of this type are returned by [`Track::position`].
+		pub enum TrackPosition {
+			$(
+				$( #[doc = $doc] )+
+				$k = $v,
+			)+
+		}
+
+		impl fmt::Display for TrackPosition {
+			#[inline]
+			fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+				f.write_str(self.as_str())
+			}
+		}
+
+		impl TrackPosition {
+			/// # All Positions.
+			const ALL: [Self; 5] = [ $( Self::$k ),+ ];
+
+			#[must_use]
+			/// # As Str.
+			///
+			/// Return the equivalent string slice for the variant.
+			///
+			/// ```
+			/// use cdtoc::TrackPosition;
+			///
+			$(
+				#[doc = concat!("assert_eq!(TrackPosition::", stringify!($k), ".as_str(), \"", $str, "\");")]
+			)+
+			/// ```
+			pub const fn as_str(self) -> &'static str {
+				match self {
+					$( Self::$k => $str, )+
+				}
+			}
+
+			#[cfg(feature = "serde")]
+			/// # From String Slice.
+			///
+			/// This is only used for deserialization.
+			pub(crate) const fn from_str(src: &str) -> Result<Self, &'static str> {
+				match src.as_bytes() {
+					$( $bytes => Ok(TrackPosition::$k), )+
+					_ => Err("invalid TrackPosition"),
+				}
+			}
+		}
+	);
+}
+
+pos! {
 	/// # Invalid.
 	///
 	/// This is used for track numbers that are out of range, including pre-gap
 	/// hidden tracks (#0).
-	Invalid,
+	Invalid 0 "Invalid" b"Invalid",
 
 	/// # The First Track.
-	First,
+	First   1 "First"   b"First",
 
 	/// # Somewhere in the Middle.
-	Middle,
+	Middle  2 "Middle"  b"Middle",
 
 	/// # The Last Track.
-	Last,
+	Last    3 "Last"    b"Last",
 
 	/// # The Only Track.
-	Only,
+	Only    4 "Only"    b"Only",
 }
+
+/// # Sanity Checks.
+const _: () = {
+	let mut slice = TrackPosition::ALL.as_slice();
+
+	// First should be zero.
+	assert!(slice[0] as u8 == 0, "BUG: TrackPosition::Invalid should be zero.");
+
+	while let [ next, rest @ .. ] = slice {
+		// Should equal itself.
+		assert!(
+			TrackPosition::eq(*next, *next) &&
+			(rest.is_empty() || ! TrackPosition::eq(*next, rest[0])),
+			"BUG: `TrackPosition::eq`",
+		);
+
+		// Variants should be sequantial.
+		assert!(
+			rest.is_empty() || (*next as u8) + 1 == (rest[0] as u8),
+			"BUG: `TrackPosition` variants are not sequential.",
+		);
+
+		// To/From Str.
+		#[cfg(feature = "serde")]
+		match TrackPosition::from_str(next.as_str()) {
+			Ok(res) if TrackPosition::eq(*next, res) => {},
+			_ => panic!("BUG: TrackPosition to/from str roundtrip failed."),
+		}
+
+		slice = rest;
+	}
+};
 
 /// # Helper: Position Tuple.
 macro_rules! pos_tuple {
@@ -400,6 +720,12 @@ impl TrackPosition {
 	}
 
 	#[must_use]
+	/// # Const Equality.
+	///
+	/// Same as `a == b`, but const.
+	const fn eq(a: Self, b: Self) -> bool { (a as u8) == (b as u8) }
+
+	#[must_use]
 	/// # Is Valid?
 	///
 	/// Returns `true` if the position is anything other than [`TrackPosition::Invalid`].
@@ -444,18 +770,4 @@ impl TrackPosition {
 	/// assert!(! TrackPosition::Middle.is_last());
 	/// ```
 	pub const fn is_last(self) -> bool { matches!(self, Self::Last | Self::Only) }
-
-	#[must_use]
-	/// # As Str.
-	///
-	/// Return the equivalent string slice for the variant.
-	pub const fn as_str(self) -> &'static str {
-		match self {
-			Self::Invalid => "Invalid",
-			Self::First => "First",
-			Self::Middle => "Middle",
-			Self::Last => "Last",
-			Self::Only => "Only",
-		}
-	}
 }

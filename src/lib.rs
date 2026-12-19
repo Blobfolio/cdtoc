@@ -105,6 +105,7 @@ The optional `serde` crate feature can be enabled to expose de/serialization imp
 )]
 
 #![expect(clippy::doc_markdown, reason = "This gets annoying with names like MusicBrainz.")]
+#![expect(clippy::redundant_pub_crate, reason = "Unresolvable.")]
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
@@ -141,11 +142,12 @@ pub use ctdb::{
 	CtdbLookup,
 	CtdbLookupEntry,
 	CtdbParityData,
-	CtdbParitySettings,
+	CtdbParityFingerprint,
 	CtdbParitySyndrome,
 	CtdbRawParityData,
 	CtdbTrackChecksums,
 };
+#[cfg(feature = "ctdb")] use ctdb::CtdbStrideRem;
 #[cfg(feature = "sha1")] pub use shab64::ShaB64;
 
 use dactyl::traits::HexToUnsigned;
@@ -158,6 +160,9 @@ use std::fmt;
 /// The effective audio leadout is this many sectors before the start of the
 /// data track. You know, for reasons…
 const CDEXTRA_DATA_OFFSET: u32 = 11_400;
+
+/// # Samples Per Sector.
+const SAMPLES_PER_SECTOR: u16 = 588;
 
 #[cfg(any(feature = "ctdb", feature = "musicbrainz"))]
 /// # Track Zeroes.
@@ -623,7 +628,10 @@ impl Toc {
 	pub const fn audio_leadin(&self) -> u32 {
 		if let [ out, .. ] = self.audio.as_slice() { *out }
 		// This isn't actually reachable.
-		else { 150 }
+		else {
+			std::hint::cold_path();
+			150
+		}
 	}
 
 	#[must_use]
@@ -718,31 +726,129 @@ impl Toc {
 	///
 	/// Return the details of a given audio track on the disc, or `None` if the
 	/// track number is out of range.
+	///
+	/// This method only supports "visible" tracks. If you need details for the
+	/// HTOA, use [`Toc::htoa`].
+	///
+	/// ## Examples
+	///
+	/// ```
+	/// use cdtoc::Toc;
+	///
+	/// // A short, four-track album.
+	/// let toc = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	///
+	/// // Like Toc::audio_tracks(), but on-demand.
+	/// let track1 = toc.audio_track(1).unwrap();
+	/// let track2 = toc.audio_track(2).unwrap();
+	/// let track3 = toc.audio_track(3).unwrap();
+	/// let track4 = toc.audio_track(4).unwrap();
+	/// assert!(toc.audio_track(5).is_none()); // Four was the last.
+	///
+	/// // This method won't yield HTOA, but if the disc has one, you
+	/// // can use the dedicated `htoa` method to get those details.
+	/// assert!(toc.audio_track(0).is_none());
+	/// assert!(toc.htoa().is_some()); // Huzzah!
+	/// ```
 	pub const fn audio_track(&self, num: usize) -> Option<Track> {
-		let len = self.audio_len();
-		if num == 0 || len < num || 255 < len { None }
-		else {
-			let slice = self.audio.as_slice();
+		let slice = self.audio.as_slice();
+		let len = slice.len();
+		if num != 0 && num <= len && len <= 99 {
 			let from = slice[num - 1];
 			let to =
 				if num < len { slice[num] }
 				else { self.audio_leadout() };
 
-			Some(Track {
-				num: num as u8,
-				pos: TrackPosition::new(num as u8, len as u8),
+			Some(Track::new(
+				num as u8,
+				TrackPosition::new(num as u8, len as u8),
 				from,
 				to,
-			})
+				self.sectors(),
+			))
 		}
+		else { None }
 	}
 
 	#[must_use]
 	/// # Audio Tracks.
 	///
 	/// Return an iterator of [`Track`] details covering the whole album.
+	///
+	/// Only "visible" tracks are included. If you need details for the HTOA
+	/// too, those can be fetched separately with [`Toc::htoa`].
+	///
+	/// ## Examples
+	///
+	/// ```
+	/// use cdtoc::Toc;
+	///
+	/// // A short, four-track album.
+	/// let toc = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	/// assert_eq!(toc.audio_len(), 4);
+	///
+	/// let mut tracks = toc.audio_tracks();
+	/// assert_eq!(tracks.len(), 4);
+	///
+	/// assert_eq!(tracks.next().unwrap().number(), 1); // Starts with the first.
+	/// assert_eq!(tracks.next().unwrap().number(), 2);
+	/// assert_eq!(tracks.next().unwrap().number(), 3);
+	/// assert_eq!(tracks.next().unwrap().number(), 4); // Ends with the last.
+	/// assert!(tracks.next().is_none());
+	///
+	/// // The iterator does not include HTOA, but if the disc has one, you
+	/// // can use the dedicated `htoa` method to get those details.
+	/// assert_eq!(toc.htoa().unwrap().number(), 0);
+	/// ```
 	pub const fn audio_tracks(&self) -> Tracks<'_> {
-		Tracks::new(self.audio.as_slice(), self.audio_leadout())
+		Tracks::new(self.audio.as_slice(), self.audio_leadin(), self.audio_leadout())
+	}
+
+	#[must_use]
+	/// # Contains Audio [`Track`]?
+	///
+	/// Returns `true` if the track matches the corresponding entry in the
+	/// table of contents.
+	///
+	/// ## Examples
+	///
+	/// ```
+	/// use cdtoc::Toc;
+	///
+	/// // Two discs, four tracks each, but different!
+	/// let toc1 = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	/// let toc2 = Toc::from_cdtoc("4+96+2D2B+6256+B327+D84A").unwrap();
+	///
+	/// // The first table of contents has all the tracks it has (obviously),
+	/// // without any overlap whatsoever with the second.
+	/// assert!(
+	///     toc1.audio_tracks().all(|track|
+	///         toc1.contains(&track) &&
+	///         ! toc2.contains(&track)
+	///     )
+	/// );
+	///
+	/// // And vice versa.
+	/// assert!(
+	///     toc2.audio_tracks().all(|track|
+	///         ! toc1.contains(&track) &&
+	///         toc2.contains(&track)
+	///     )
+	/// );
+	///
+	/// // Only the first has an HTOA, but that can be matched too.
+	/// let htoa = toc1.htoa().unwrap();
+	/// assert!(  toc1.contains(&htoa));
+	/// assert!(! toc2.contains(&htoa));
+	/// ```
+	pub const fn contains(&self, track: &Track) -> bool {
+		// HTOA are initialized differently.
+		let rhs =
+			if track.is_htoa() { self.htoa() }
+			else { self.audio_track(track.number() as usize) };
+
+		if let Some(rhs) = rhs { Track::eq(track, &rhs) }
+		else { false }
 	}
 
 	#[must_use]
@@ -848,12 +954,7 @@ impl Toc {
 		let leadin = self.audio_leadin();
 		if leadin == 150 || matches!(self.kind, TocKind::DataFirst) { None }
 		else {
-			Some(Track {
-				num: 0,
-				pos: TrackPosition::Invalid,
-				from: 150,
-				to: leadin,
-			})
+			Some(Track::new(0, TrackPosition::Invalid, 150, leadin, self.sectors()))
 		}
 	}
 
@@ -967,7 +1068,15 @@ impl Toc {
 	/// );
 	/// ```
 	pub const fn duration(&self) -> Duration {
-		Duration((self.audio_leadout() - self.audio_leadin()) as u64)
+		Duration(self.sectors() as u64)
+	}
+
+	#[must_use]
+	/// # Total Audio Sectors.
+	///
+	/// Return the number of sectors between the audio leadin and leadout.
+	const fn sectors(&self) -> u32 {
+		self.audio_leadout() - self.audio_leadin()
 	}
 }
 
