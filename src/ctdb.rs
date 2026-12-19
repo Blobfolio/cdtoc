@@ -621,9 +621,35 @@ impl fmt::Display for CtdbParityFingerprint {
 impl FromStr for CtdbParityFingerprint {
 	type Err = &'static str;
 
+	/// # From Base64-Encoded Syndrome.
+	///
+	/// Parse a fingerprint from a base64-encoded syndrome.
+	///
+	/// ```
+	/// use cdtoc::CtdbParityFingerprint;
+	///
+	/// // Eight-symbol fingerprint.
+	/// let b64 = "P7wQVtwc6E1hkDMhoSti8w==";
+	/// let fingerprint = b64.parse::<CtdbParityFingerprint>().unwrap();
+	/// assert_eq!(fingerprint.npar().get(), 8);
+	///
+	/// // The Display impl performs the equal and opposite transformation.
+	/// assert_eq!(fingerprint.to_string(), b64);
+	///
+	/// // Sixteen-symbol fingerprint.
+	/// let b64 = "P7wQVtwc6E1hkDMhoSti83FUPPUo4BoWh0Kypqj+EOM=";
+	/// let fingerprint = b64.parse::<CtdbParityFingerprint>().unwrap();
+	/// assert_eq!(fingerprint.npar().get(), 16);
+	/// # assert_eq!(fingerprint.to_string(), b64);
+	///
+	/// // The base64 padding is required.
+	/// assert!(
+	///     "P7wQVtwc6E1hkDMhoSti8w".parse::<CtdbParityFingerprint>().is_err()
+	/// );
+	/// ```
 	fn from_str(raw: &str) -> Result<Self, Self::Err> {
 		match raw.len() {
-			24 => Self::new(const { NonZeroU8::new(8).unwrap() },  raw),
+			24 => Self::new(const { NonZeroU8::new(8).unwrap()  }, raw),
 			44 => Self::new(const { NonZeroU8::new(16).unwrap() }, raw),
 			_ => None,
 		}.ok_or("invalid CTDB parity fingerprint")
