@@ -175,7 +175,7 @@ impl CtdbLookup {
 	pub fn syndrome_confidence(&self, syndrome: &[u16]) -> Option<NonZeroU16> {
 		let mut confidence = 0_u16;
 		for e in self.entries() {
-			if e.parity_settings().syndrome() == syndrome {
+			if e.parity_fingerprint().syndrome() == syndrome {
 				confidence = confidence.saturating_add(e.confidence().get());
 			}
 		}
@@ -246,7 +246,7 @@ pub struct CtdbLookupEntry {
 	/// # Parity Settings.
 	///
 	/// The entry `npar`, `stride`, and `syndrome`.
-	parity_settings: CtdbParityFingerprint,
+	parity_fingerprint: CtdbParityFingerprint,
 
 	/// # Album CRC.
 	///
@@ -283,14 +283,14 @@ impl CtdbLookupEntry {
 		// Run through the pairs.
 		for (k, v) in pairs {
 			match k {
-				"id" => { id = v.parse::<u64>().ok(); },
+				"id" =>         { id = v.parse::<u64>().ok(); },
 				"confidence" => { confidence = v.parse::<NonZeroU16>().ok(); },
-				"hasparity" => { has_parity = true; },
-				"npar" => { npar = v.parse::<NonZeroU8>().ok(); },
-				"stride" => { stride = v.parse::<NonZeroU16>().ok(); },
-				"syndrome" => { syndrome.replace(v); },
-				"crc32" => { disc_checksum = u32::htou(v.as_bytes()); },
-				"trackcrcs" => {
+				"hasparity" =>  { has_parity = true; },
+				"npar" =>       { npar = v.parse::<NonZeroU8>().ok(); },
+				"stride" =>     { stride = v.parse::<NonZeroU16>().ok(); },
+				"syndrome" =>   { syndrome.replace(v); },
+				"crc32" =>      { disc_checksum = u32::htou(v.as_bytes()); },
+				"trackcrcs" =>  {
 					for v in v.split_ascii_whitespace() {
 						let v = u32::htou(v.as_bytes())?;
 						track_checksums.push(v);
@@ -308,7 +308,7 @@ impl CtdbLookupEntry {
 		let confidence = confidence?;
 		let npar = npar?;
 		let syndrome = syndrome?;
-		let parity_settings = CtdbParityFingerprint::new(npar, syndrome)?;
+		let parity_fingerprint = CtdbParityFingerprint::new(npar, syndrome)?;
 		let disc_checksum = disc_checksum?;
 
 		// Done!
@@ -316,7 +316,7 @@ impl CtdbLookupEntry {
 			id,
 			confidence,
 			has_parity,
-			parity_settings,
+			parity_fingerprint,
 			disc_checksum,
 			track_checksums,
 		})
@@ -374,10 +374,11 @@ impl CtdbLookupEntry {
 	}
 
 	#[must_use]
-	/// # Parity Settings.
+	/// # Parity Fingerprint.
 	///
-	/// Return the parity size, stride, and syndrome.
-	pub const fn parity_settings(&self) -> CtdbParityFingerprint { self.parity_settings }
+	/// Return the parity data fingerprint, from which you can derive things
+	/// like size, stride, and syndrome.
+	pub const fn parity_fingerprint(&self) -> CtdbParityFingerprint { self.parity_fingerprint }
 
 	#[must_use]
 	/// # Track Checksum.
@@ -510,13 +511,13 @@ impl CtdbParityData {
 	#[must_use]
 	/// # Parity Fingerprint.
 	///
-	/// Generate and return the a fingerprint for the parity data, same as what
-	/// [`CtdbLookupEntry::parity_settings`] would have given you.
+	/// Generate and return the parity data's fingerprint, same as what
+	/// [`CtdbLookupEntry::parity_fingerprint`] would have given you.
 	pub const fn fingerprint(&self) -> CtdbParityFingerprint {
 		match self {
 			Self::Npar8(v) => CtdbParityFingerprint::Npar8([
-				v[0],      v[11_760], v[23_520], v[35_280],
-				v[47_040], v[58_800], v[70_560], v[82_320],
+				v[0],       v[11_760],  v[23_520],  v[35_280],
+				v[47_040],  v[58_800],  v[70_560],  v[82_320],
 			]),
 			Self::Npar16(v) => CtdbParityFingerprint::Npar16([
 				v[0],       v[11_760],  v[23_520],  v[35_280],
@@ -537,7 +538,7 @@ impl CtdbParityData {
 /// This struct holds the parity size, stride, and syndrome data for a single
 /// [CUETools Database](https://cue.tools/wiki/CUETools_Database) lookup entry.
 ///
-/// Instances are returned by [`CtdbLookupEntry::parity_settings`].
+/// Instances are returned by [`CtdbLookupEntry::parity_fingerprint`].
 ///
 /// Note that only records with "npar" values of 8 and 16, and "stride" of
 /// 5880 are supported. (It's unclear if any other values are actually used?)
@@ -1433,7 +1434,7 @@ mod tests {
 			66_312,
 		);
 		assert_eq!(
-			entries[0].parity_settings(),
+			entries[0].parity_fingerprint(),
 			CtdbParityFingerprint::Npar16([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128]),
 		);
 		assert!(entries[0].has_parity_data());
@@ -1460,7 +1461,7 @@ mod tests {
 			290_640,
 		);
 		assert_eq!(
-			entries[1].parity_settings(),
+			entries[1].parity_fingerprint(),
 			CtdbParityFingerprint::Npar8([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306]),
 		);
 		assert!(! entries[1].has_parity_data());
@@ -1509,26 +1510,26 @@ mod tests {
 		let data8 = std::fs::read(&data8).expect("Unable to read ctdb-290640.bin.");
 
 		// The first entry should match data16.
-		let Some(parsed16) = entries[0].parity_settings().parse_parity_data(&data16) else {
+		let Some(parsed16) = entries[0].parity_fingerprint().parse_parity_data(&data16) else {
 			panic!("Failed to parse npar16 parity data.");
 		};
 
 		// Fingerprint should match.
-		assert_eq!(parsed16.fingerprint(), entries[0].parity_settings());
+		assert_eq!(parsed16.fingerprint(), entries[0].parity_fingerprint());
 
 		// Wrong size/data should fail to parse.
-		assert!(entries[0].parity_settings().parse_parity_data(&data8).is_none());
+		assert!(entries[0].parity_fingerprint().parse_parity_data(&data8).is_none());
 
 		// The second entry should match data8.
-		let Some(parsed8) = entries[1].parity_settings().parse_parity_data(&data8) else {
+		let Some(parsed8) = entries[1].parity_fingerprint().parse_parity_data(&data8) else {
 			panic!("Failed to parse npar8 parity data.");
 		};
 
 		// Fingerprint should match.
-		assert_eq!(parsed8.fingerprint(), entries[1].parity_settings());
+		assert_eq!(parsed8.fingerprint(), entries[1].parity_fingerprint());
 
 		// Wrong size/data should fail to parse.
-		assert!(entries[1].parity_settings().parse_parity_data(&data16).is_none());
+		assert!(entries[1].parity_fingerprint().parse_parity_data(&data16).is_none());
 
 
 
@@ -1536,17 +1537,17 @@ mod tests {
 		let first = data16[0];
 		if first == 0 { data16[0] = 1; }
 		else { data16[0] = 0; }
-		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_none());
+		assert!(entries[0].parity_fingerprint().parse_parity_data(&data16).is_none());
 
 		// Back to normal.
 		data16[0] = first;
-		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
+		assert!(entries[0].parity_fingerprint().parse_parity_data(&data16).is_some());
 
 		// Sanity check: if we change the length, the match should break.
 		let last = data16.pop().unwrap();
-		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_none());
+		assert!(entries[0].parity_fingerprint().parse_parity_data(&data16).is_none());
 		data16.push(last);
-		assert!(entries[0].parity_settings().parse_parity_data(&data16).is_some());
+		assert!(entries[0].parity_fingerprint().parse_parity_data(&data16).is_some());
 	}
 
 	#[test]
@@ -1575,12 +1576,12 @@ mod tests {
 			NonZeroU16::new(322).unwrap(),
 		);
 		assert_eq!(
-			entries[0].parity_settings(),
+			entries[0].parity_fingerprint(),
 			CtdbParityFingerprint::Npar16([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128]),
 		);
 		assert_eq!(
 			NonZeroU16::new(342),
-			lookup.syndrome_confidence(entries[0].parity_settings().syndrome()),
+			lookup.syndrome_confidence(entries[0].parity_fingerprint().syndrome()),
 		);
 
 		// The second entry shouldn't have any matches other than itself.
@@ -1589,12 +1590,12 @@ mod tests {
 			NonZeroU16::new(3).unwrap(),
 		);
 		assert_eq!(
-			entries[1].parity_settings(),
+			entries[1].parity_fingerprint(),
 			CtdbParityFingerprint::Npar8([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306]),
 		);
 		assert_eq!(
 			Some(entries[1].confidence()),
-			lookup.syndrome_confidence(entries[1].parity_settings().syndrome()),
+			lookup.syndrome_confidence(entries[1].parity_fingerprint().syndrome()),
 		);
 	}
 
@@ -1641,7 +1642,7 @@ mod tests {
 
 		for (e, ex) in entries.iter().zip(expected) {
 			assert_eq!(
-				e.parity_settings().to_string(),
+				e.parity_fingerprint().to_string(),
 				ex,
 			);
 		}

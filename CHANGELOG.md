@@ -15,6 +15,7 @@
 
 ### Breaking
 
+* Rename `CtdbLookupEntry::parity_settings` to `CtdbLookupEntry::parity_fingerprint`
 * Rename `CtdbParitySettings` to `CtdbParityFingerprint`
 * `Track` + `feature="ctdb"` has a new "stride_rem" member when de/serializing
 
