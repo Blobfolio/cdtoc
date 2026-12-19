@@ -263,6 +263,11 @@ pub struct CtdbLookupEntry {
 }
 
 impl CtdbLookupEntry {
+	/// # Stride.
+	///
+	/// The parity stride is always ten sectors worth of samples, `5880`.
+	pub const STRIDE: NonZeroU16 = CtdbParityFingerprint::STRIDE;
+
 	/// # From XML Key/Value Pairs.
 	///
 	/// Try to parse an entry from an iterator of key/value pairs from the
@@ -352,6 +357,12 @@ impl CtdbLookupEntry {
 	pub const fn id(&self) -> u64 { self.id }
 
 	#[must_use]
+	/// # Parity Size.
+	///
+	/// Return the number of parity symbols, either eight or sixteen.
+	pub const fn npar(&self) -> NonZeroU8 { self.parity_fingerprint.npar() }
+
+	#[must_use]
 	/// # Parity Data URL.
 	///
 	/// Return the download URL for the associated parity data, if any.
@@ -380,6 +391,14 @@ impl CtdbLookupEntry {
 	/// Return the parity data fingerprint, from which you can derive things
 	/// like size, stride, and syndrome.
 	pub const fn parity_fingerprint(&self) -> CtdbParityFingerprint { self.parity_fingerprint }
+
+	#[must_use]
+	/// # Syndrome.
+	///
+	/// Return the syndrome as a slice of little endian `u16` symbols.
+	///
+	/// The length will always match `self.npar()`.
+	pub const fn syndrome(&self) -> &[u16] { self.parity_fingerprint.syndrome() }
 
 	#[must_use]
 	/// # Track Checksum.

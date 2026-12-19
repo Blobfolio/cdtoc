@@ -13,6 +13,9 @@
 * `CtdbParityData::from_bytes`
 * `CtdbParityData::npar`
 * `CtdbParityData::STRIDE`
+* `CtdbLookupEntry::npar`
+* `CtdbLookupEntry::STRIDE`
+* `CtdbLookupEntry::syndrome`
 * `Toc::contains`
 * `Track::accuraterip_skip_len`
 * `Track::ctdb_skip_len`
