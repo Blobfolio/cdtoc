@@ -483,6 +483,36 @@ impl CtdbParityData {
 			CtdbParityFingerprint::Npar16(v) => verify_and_convert(v, raw).map(Self::Npar16),
 		}
 	}
+
+	#[must_use]
+	/// # From Raw Bytes.
+	///
+	/// Parse parity data from the raw bytes of e.g. a file freshly downloaded
+	/// from the CUETools parity server, returning `None` if the length is
+	/// invalid.
+	///
+	/// [`CtdbParityFingerprint::parse_parity_data`] performs additional checks
+	/// and should be preferred if you have the fingerprint handy, but if you
+	/// don't, this is the next best thing.
+	pub fn from_bytes(raw: &[u8]) -> Option<Self> {
+		const LEN8: usize =   8 * 5880 * 2;
+		const LEN16: usize = 16 * 5880 * 2;
+
+		let pairs = raw.as_chunks::<2>();
+		if ! matches!(pairs.0.len(), LEN8 | LEN16) || ! pairs.1.is_empty() {
+			return None;
+		}
+
+		let tmp = pairs.0
+			.iter()
+			.copied()
+			.map(u16::from_le_bytes)
+			.collect::<Vec<u16>>();
+
+		// We already checked the length so neither branch should fail.
+		if tmp.len() == LEN8 { tmp.try_into().ok().map(Self::Npar8) }
+		else { tmp.try_into().ok().map(Self::Npar16) }
+	}
 }
 
 impl CtdbParityData {
@@ -1567,6 +1597,9 @@ mod tests {
 			panic!("Failed to parse npar16 parity data.");
 		};
 
+		// Compare with agnostic parsing.
+		assert_eq!(CtdbParityData::from_bytes(&data16).as_ref(), Some(&parsed16));
+
 		// Fingerprint should match.
 		assert_eq!(parsed16, entries[0].parity_fingerprint());
 		assert_eq!(entries[0].parity_fingerprint(), parsed16);
@@ -1579,6 +1612,9 @@ mod tests {
 		let Some(parsed8) = entries[1].parity_fingerprint().parse_parity_data(&data8) else {
 			panic!("Failed to parse npar8 parity data.");
 		};
+
+		// Compare with agnostic parsing.
+		assert_eq!(CtdbParityData::from_bytes(&data8).as_ref(), Some(&parsed8));
 
 		// Fingerprint should match.
 		assert_eq!(parsed8, entries[1].parity_fingerprint());

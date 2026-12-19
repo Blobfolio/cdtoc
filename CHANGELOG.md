@@ -10,6 +10,7 @@
 * impl `Hash` for `CtdbLookupEntry`, `CtdbParityData`, `CtdbParityFingerprint`
 * impl `PartialEq` for `CtdbParityData` <-> `CtdbParityFingerprint`
 * `CtdbParityData::fingerprint`
+* `CtdbParityData::from_bytes`
 * `CtdbParityData::npar`
 * `CtdbParityData::STRIDE`
 * `Toc::contains`
