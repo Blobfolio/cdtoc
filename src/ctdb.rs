@@ -246,7 +246,7 @@ pub struct CtdbLookupEntry {
 	/// # Parity Settings.
 	///
 	/// The entry `npar`, `stride`, and `syndrome`.
-	parity_settings: CtdbParitySettings,
+	parity_settings: CtdbParityFingerprint,
 
 	/// # Album CRC.
 	///
@@ -303,12 +303,12 @@ impl CtdbLookupEntry {
 
 		// We should have everything by this point.
 		if track_checksums.len() != toc.audio_len() { return None; }
-		if stride != Some(CtdbParitySettings::STRIDE) { return None; }
+		if stride != Some(CtdbParityFingerprint::STRIDE) { return None; }
 		let id = id?;
 		let confidence = confidence?;
 		let npar = npar?;
 		let syndrome = syndrome?;
-		let parity_settings = CtdbParitySettings::new(npar, syndrome)?;
+		let parity_settings = CtdbParityFingerprint::new(npar, syndrome)?;
 		let disc_checksum = disc_checksum?;
 
 		// Done!
@@ -377,7 +377,7 @@ impl CtdbLookupEntry {
 	/// # Parity Settings.
 	///
 	/// Return the parity size, stride, and syndrome.
-	pub const fn parity_settings(&self) -> CtdbParitySettings { self.parity_settings }
+	pub const fn parity_settings(&self) -> CtdbParityFingerprint { self.parity_settings }
 
 	#[must_use]
 	/// # Track Checksum.
@@ -412,7 +412,7 @@ impl CtdbLookupEntry {
 ///
 /// This struct holds parity data downloaded from the
 /// [CUETools Database](https://cue.tools/wiki/CUETools_Database). Instances
-/// are created by [CtdbParitySettings::parse_parity_data].
+/// are created by [CtdbParityFingerprint::parse_parity_data].
 ///
 /// Note that only records with "npar" values of 8 and 16, and "stride" of
 /// 5880 are supported. (It's unclear if any other values are actually used?)
@@ -420,12 +420,12 @@ pub enum CtdbParityData {
 	/// # Parity Size: 8.
 	///
 	/// This is used for records with eight symbols.
-	Npar8(CtdbRawParityData<{(CtdbParitySettings::STRIDE.get() as usize) * 8 * 2}>),
+	Npar8(CtdbRawParityData<{(CtdbParityFingerprint::STRIDE.get() as usize) * 8 * 2}>),
 
 	/// # Parity Size: 16.
 	///
 	/// This is used for records with sixteen symbols.
-	Npar16(CtdbRawParityData<{(CtdbParitySettings::STRIDE.get() as usize) * 16 * 2}>),
+	Npar16(CtdbRawParityData<{(CtdbParityFingerprint::STRIDE.get() as usize) * 16 * 2}>),
 }
 
 impl CtdbParityData {
@@ -435,7 +435,7 @@ impl CtdbParityData {
 	/// Verify the length and syndrome of the [raw parity data](CtdbLookupEntry::parity_data_url),
 	/// returning it in the appropriate format — little endian `u16` — if
 	/// valid.
-	fn new(settings: &CtdbParitySettings, raw: &[u8]) -> Option<Self> {
+	fn new(settings: &CtdbParityFingerprint, raw: &[u8]) -> Option<Self> {
 		/// # Verify and Convert.
 		fn verify_and_convert<const NPAR: usize, const DATA: usize>(
 			syndrome: &[u16; NPAR],
@@ -464,7 +464,7 @@ impl CtdbParityData {
 
 			// Return it if the syndrome matches!
 			if syndrome.iter().copied()
-				.eq(out.iter().copied().step_by(usize::from(CtdbParitySettings::STRIDE.get()) * 2))
+				.eq(out.iter().copied().step_by(usize::from(CtdbParityFingerprint::STRIDE.get()) * 2))
 			{
 				Some(out)
 			}
@@ -472,8 +472,8 @@ impl CtdbParityData {
 		}
 
 		match settings {
-			CtdbParitySettings::Npar8(v) => verify_and_convert(v, raw).map(Self::Npar8),
-			CtdbParitySettings::Npar16(v) => verify_and_convert(v, raw).map(Self::Npar16),
+			CtdbParityFingerprint::Npar8(v) => verify_and_convert(v, raw).map(Self::Npar8),
+			CtdbParityFingerprint::Npar16(v) => verify_and_convert(v, raw).map(Self::Npar16),
 		}
 	}
 
@@ -502,8 +502,8 @@ impl CtdbParityData {
 /// Instances are returned by [`CtdbLookupEntry::parity_settings`].
 ///
 /// Note that only records with "npar" values of 8 and 16, and "stride" of
-/// 5880 are supported. (It's unclear if any other values are actually used.)
-pub enum CtdbParitySettings {
+/// 5880 are supported. (It's unclear if any other values are actually used?)
+pub enum CtdbParityFingerprint {
 	/// # Parity Size: 8.
 	///
 	/// This is used for `[u16; 8]` syndromes.
@@ -515,7 +515,7 @@ pub enum CtdbParitySettings {
 	Npar16(CtdbParitySyndrome<16>),
 }
 
-impl fmt::Display for CtdbParitySettings {
+impl fmt::Display for CtdbParityFingerprint {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		use std::fmt::Write;
 
@@ -564,7 +564,7 @@ impl fmt::Display for CtdbParitySettings {
 	}
 }
 
-impl CtdbParitySettings {
+impl CtdbParityFingerprint {
 	/// # Stride.
 	///
 	/// The parity stride is always ten sectors worth of samples, `5880`.
@@ -596,7 +596,7 @@ impl CtdbParitySettings {
 	}
 }
 
-impl CtdbParitySettings {
+impl CtdbParityFingerprint {
 	#[must_use]
 	/// # Parity Size.
 	///
@@ -678,8 +678,8 @@ macro_rules! eq_slice {
 	);
 }
 eq_slice! {
-	CtdbParityData,     as_slice,
-	CtdbParitySettings, syndrome,
+	CtdbParityData,        as_slice,
+	CtdbParityFingerprint, syndrome,
 }
 
 
@@ -1396,7 +1396,7 @@ mod tests {
 		);
 		assert_eq!(
 			entries[0].parity_settings(),
-			CtdbParitySettings::Npar16([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128]),
+			CtdbParityFingerprint::Npar16([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128]),
 		);
 		assert!(entries[0].has_parity_data());
 		assert_eq!(
@@ -1423,7 +1423,7 @@ mod tests {
 		);
 		assert_eq!(
 			entries[1].parity_settings(),
-			CtdbParitySettings::Npar8([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306]),
+			CtdbParityFingerprint::Npar8([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306]),
 		);
 		assert!(! entries[1].has_parity_data());
 		assert!(entries[1].parity_data_url().is_none());
@@ -1522,7 +1522,7 @@ mod tests {
 		);
 		assert_eq!(
 			entries[0].parity_settings(),
-			CtdbParitySettings::Npar16([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128]),
+			CtdbParityFingerprint::Npar16([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306, 21617, 62780, 57384, 5658, 17031, 42674, 65192, 58128]),
 		);
 		assert_eq!(
 			NonZeroU16::new(342),
@@ -1536,7 +1536,7 @@ mod tests {
 		);
 		assert_eq!(
 			entries[1].parity_settings(),
-			CtdbParitySettings::Npar8([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306]),
+			CtdbParityFingerprint::Npar8([48191, 22032, 7388, 19944, 36961, 8499, 11169, 62306]),
 		);
 		assert_eq!(
 			Some(entries[1].confidence()),

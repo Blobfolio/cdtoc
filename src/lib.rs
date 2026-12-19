@@ -142,7 +142,7 @@ pub use ctdb::{
 	CtdbLookup,
 	CtdbLookupEntry,
 	CtdbParityData,
-	CtdbParitySettings,
+	CtdbParityFingerprint,
 	CtdbParitySyndrome,
 	CtdbRawParityData,
 	CtdbTrackChecksums,

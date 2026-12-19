@@ -5,7 +5,6 @@
 
 ### New
 
-* impl `Display` for `CtdbParitySettings`
 * impl `Display` for `TrackPosition`
 * `Toc::contains`
 * `Track::accuraterip_skip_len`
@@ -13,6 +12,7 @@
 
 ### Breaking
 
+* Rename `CtdbParitySettings` to `CtdbParityFingerprint`
 * `Track` + `feature="ctdb"` has a new "stride_rem" member when de/serializing
 
 ### Changed
