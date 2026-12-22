@@ -9,6 +9,7 @@ use crate::{
 #[cfg(feature = "ctdb")] use crate::CtdbStrideRem;
 #[cfg(any(feature = "accuraterip", feature = "ctdb"))] use crate::SAMPLES_PER_SECTOR;
 use std::{
+	cmp::Ordering,
 	fmt,
 	range::legacy::Range,
 };
@@ -41,6 +42,46 @@ pub struct Track {
 
 	/// # Sector Range: End (Exclusive).
 	pub(super) to: u32,
+}
+
+impl Ord for Track {
+	#[cfg(feature = "ctdb")]
+	fn cmp(&self, other: &Self) -> Ordering {
+		// Destructing is a cheap way to ensure that any future structural
+		// changes wind up reflected here too.
+		let Self { num, pos, stride_rem, from, to } = *self;
+
+		match num.cmp(&other.num) {
+			Ordering::Equal => match (from, to).cmp(&(other.from, other.to)) {
+				Ordering::Equal => match (pos as u8).cmp(&(other.pos as u8)) {
+					Ordering::Equal => stride_rem.cmp(&other.stride_rem),
+					cmp => cmp,
+				},
+				cmp => cmp,
+			},
+			cmp => cmp,
+		}
+	}
+
+	#[cfg(not(feature = "ctdb"))]
+	fn cmp(&self, other: &Self) -> Ordering {
+		// Destructing is a cheap way to ensure that any future structural
+		// changes wind up reflected here too.
+		let Self { num, pos, from, to } = *self;
+
+		match num.cmp(&other.num) {
+			Ordering::Equal => match (from, to).cmp(&(other.from, other.to)) {
+				Ordering::Equal => (pos as u8).cmp(&(other.pos as u8)),
+				cmp => cmp,
+			},
+			cmp => cmp,
+		}
+	}
+}
+
+impl PartialOrd for Track {
+	#[inline]
+	fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) }
 }
 
 impl Track {

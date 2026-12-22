@@ -1,6 +1,17 @@
 # Changelog
 
 
+## [0.18.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.18.0) - TBD
+
+### New
+
+* impl `Ord`/`PartialOrd` for `Track`
+
+### Changed
+
+* Miscellaneous code cleanup and lints
+
+
 ## [0.17.0](https://github.com/Blobfolio/cdtoc/releases/tag/v0.17.0) - 2026-12-19
 
 ### New
