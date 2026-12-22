@@ -309,7 +309,7 @@ impl CtdbLookupEntry {
 
 		// We should have everything by this point.
 		if track_checksums.len() != toc.audio_len() { return None; }
-		if stride != Some(CtdbParityFingerprint::STRIDE) { return None; }
+		if stride != Some(Self::STRIDE) { return None; }
 		let id = id?;
 		let confidence = confidence?;
 		let npar = npar?;
@@ -469,7 +469,7 @@ impl CtdbParityData {
 		) -> Option<Box<[u16; DATA]>> {
 			const {
 				assert!(NPAR == 8 || NPAR == 16, "BUG: npar must be 8 or 16.");
-				assert!(DATA == NPAR * 5880 * 2, "BUG: invalid parity length for npar.");
+				assert!(DATA == NPAR * (CtdbParityData::STRIDE.get() as usize) * 2, "BUG: invalid parity length for npar.");
 			}
 
 			// Group by pair and make sure the length matches what we're
@@ -490,7 +490,7 @@ impl CtdbParityData {
 
 			// Return it if the syndrome matches!
 			if syndrome.iter().copied().eq(
-				out.iter().copied().step_by(usize::from(CtdbParityFingerprint::STRIDE.get()) * 2)
+				out.iter().copied().step_by(usize::from(CtdbParityData::STRIDE.get()) * 2)
 			) {
 				Some(out)
 			}
