@@ -412,6 +412,64 @@ impl Track {
 	///     Some((2939, 2940)),
 	/// );
 	/// ```
+	///
+	/// In practice, this method is most useful when calculating AccurateRip
+	/// checksums for a ([properly offset](https://www.accuraterip.com/driveoffsets.htm))
+	/// track rip.
+	///
+	/// ```
+	/// # use cdtoc::Toc;
+	/// # let toc = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	/// # let pcm: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8];
+	/// // Verify track two from raw PCM bytes, i.e. &[u8].
+	/// let track = toc.audio_track(2).unwrap();
+	///
+	/// if
+	///     // The track is verifiable, and…
+	///     let Some((start, end)) = track.accuraterip_skip_len() &&
+	///
+	///     // The slice can be grouped into sample-sized chunks with no
+	///     // remainder, and…
+	///     let (samples, &[]) = pcm.as_chunks::<4>() &&
+	///
+	///     // The total number of PCM samples matches what's expected for
+	///     // the track.
+	///     samples.len() as u64 == track.samples()
+	/// {
+	///     // Convert the skip counts to a range (for the `samples` slice).
+	///     let rng =
+	///         usize::from(start)..
+	///         samples.len().saturating_sub(usize::from(end));
+	///
+	///     // The checksums are calculated in 64-bit space.
+	///     let mut v1 = 0_u64;
+	///     let mut v2 = 0_u64;
+	///
+	///     // Loop the whole slice; skips still need to advance the index.
+	///     for (idx, [a, b, c, d]) in samples.iter().copied().enumerate() {
+	///         if rng.contains(&idx) {
+	///             // The "line" checksum is just the wrapping product of the
+	///             // sample (as an integer) and its from-one index.
+	///             let line = u64::from_le_bytes([a, b, c, d, 0, 0, 0, 0])
+	///                 .wrapping_mul(idx as u64 + 1);
+	///
+	///             // Version one checksums are nothing more than the
+	///             // wrapping sum of all covered lines. Haha.
+	///             v1 = v1.wrapping_add(line);
+	///
+	///             // Version two checksums make _slightly_ better use of the
+	///             // data by summing the high and low bytes separately.
+	///             v2 = v2.wrapping_add(line >> 32)
+	///                 .wrapping_add(line & 0xFFFF_FFFF);
+	///         }
+	///     }
+	///
+	///     // Discard any remaining high bytes, et voilà, the official
+	///     // AccurateRip checksums!
+	///     let v1 = (v1 & 0xFFFF_FFFF) as u32;
+	///     let v2 = (v2 & 0xFFFF_FFFF) as u32;
+	/// }
+	/// ```
 	pub const fn accuraterip_skip_len(&self) -> Option<(u16, u16)> {
 		/// # Five Sectors in Samples.
 		const FIVE: u16 = SAMPLES_PER_SECTOR * 5;
@@ -491,6 +549,36 @@ impl Track {
 	///     track.ctdb_skip_len(),
 	///     Some((5880, 8820)),
 	/// );
+	/// ```
+	///
+	/// In practice, this method is most useful when calculating CTDB
+	/// checksums for a ([properly offset](https://www.accuraterip.com/driveoffsets.htm))
+	/// track rip.
+	///
+	/// ```
+	/// # mod crc32fast { pub(super) const fn hash(src: &[u8]) -> u32 { 0 } }
+	/// # use cdtoc::Toc;
+	/// # let toc = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	/// # let pcm: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8];
+	/// // Verify track two from raw PCM bytes, i.e. &[u8].
+	/// let track = toc.audio_track(2).unwrap();
+	///
+	/// if
+	///     // The track is verifiable, and…
+	///     let Some((start, end)) = track.ctdb_skip_len() &&
+	///
+	///     // The PCM data length matches what's expected for the track.
+	///     pcm.len() as u64 == track.bytes()
+	/// {
+	///     // Convert the skip counts to a byte range for the slice.
+	///     let rng =
+	///         usize::from(start) * 4..
+	///         pcm.len().saturating_sub(usize::from(end) * 4);
+	///
+	///     // Unlike AccurateRip, CUETools sticks with tried and true
+	///     // CRC32 for its checksums.
+	///     let crc = crc32fast::hash(&pcm[rng]);
+	/// }
 	/// ```
 	pub const fn ctdb_skip_len(&self) -> Option<(u16, u16)> {
 		/// # Ten Sectors in Samples.
