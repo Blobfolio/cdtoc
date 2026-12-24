@@ -1,7 +1,7 @@
 # Project Dependencies
     Package:   cdtoc
-    Version:   0.17.0
-    Generated: 2026-12-19 17:02:24 UTC
+    Version:   0.18.0
+    Generated: 2026-12-24 21:13:35 UTC
 
 | Package | Version | Author(s) | License |
 | ---- | ---- | ---- | ---- |
@@ -13,7 +13,7 @@
 | [_crypto-common_](https://github.com/RustCrypto/traits) | 0.2.2 | RustCrypto Developers | MIT OR Apache-2.0 |
 | [_digest_](https://github.com/RustCrypto/traits) | 0.11.3 | RustCrypto Developers | MIT OR Apache-2.0 |
 | [_hybrid-array_](https://github.com/RustCrypto/hybrid-array) | 0.4.16 | RustCrypto Developers | MIT OR Apache-2.0 |
-| [_libc_](https://github.com/rust-lang/libc) | 0.2.191 |  | MIT OR Apache-2.0 |
+| [_libc_](https://github.com/rust-lang/libc) | 0.2.192 |  | MIT OR Apache-2.0 |
 | [_proc-macro2_](https://github.com/dtolnay/proc-macro2) ⚒️ | 1.0.107 | [David Tolnay](mailto:dtolnay@gmail.com) and [Alex Crichton](mailto:alex@alexcrichton.com) | MIT OR Apache-2.0 |
 | [_quote_](https://github.com/dtolnay/quote) ⚒️ | 1.0.47 | [David Tolnay](mailto:dtolnay@gmail.com) | MIT OR Apache-2.0 |
 | [**_serde_core_**](https://github.com/serde-rs/serde) | 1.0.230 | [Erick Tryzelaar](mailto:erick.tryzelaar@gmail.com) and [David Tolnay](mailto:dtolnay@gmail.com) | MIT OR Apache-2.0 |
