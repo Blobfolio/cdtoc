@@ -9,6 +9,7 @@ use crate::{
 #[cfg(feature = "ctdb")] use crate::CtdbStrideRem;
 #[cfg(any(feature = "accuraterip", feature = "ctdb"))] use crate::SAMPLES_PER_SECTOR;
 use std::{
+	cmp::Ordering,
 	fmt,
 	range::legacy::Range,
 };
@@ -43,6 +44,78 @@ pub struct Track {
 	pub(super) to: u32,
 }
 
+impl Ord for Track {
+	/// # Ordering.
+	///
+	/// ```
+	/// use cdtoc::Toc;
+	///
+	/// // Tracks are sorted primarily by number.
+	/// let toc1 = Toc::from_cdtoc("4+96+2D2B+6256+B327+D84A").unwrap();
+	/// let tracks1 = toc1.audio_tracks().collect::<Vec<_>>();
+	/// assert_eq!(tracks1.len(), 4);
+	/// assert!(tracks1.is_sorted());
+	///
+	/// // And secondarily by start/end sector positions.
+	/// let toc2 = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	/// let tracks2 = toc2.audio_tracks().collect::<Vec<_>>();
+	/// assert!(
+	///     tracks1.len() == tracks2.len() &&
+	///     tracks1.iter().zip(tracks2.iter()).all(|(a, b)| a < b)
+	/// );
+	///
+	/// // Comparison beyond that isn't particularly meaningful, but it is
+	/// // consistent.
+	/// let toc3 = Toc::from_cdtoc("1+96+2D2B").unwrap();
+	/// let tracks3 = toc3.audio_tracks().collect::<Vec<_>>();
+	///
+	/// // Same number and location.
+	/// assert_eq!(tracks1[0].number(),       tracks3[0].number());
+	/// assert_eq!(tracks1[0].sector_range(), tracks3[0].sector_range());
+	///
+	/// // But different in other ways.
+	/// assert!(tracks1[0] <  tracks3[0]);
+	/// assert!(tracks1[0] != tracks3[0]);
+	/// ```
+	fn cmp(&self, other: &Self) -> Ordering {
+		cfg_select! {
+			feature = "ctdb" => {
+				// Destructing is a cheap way to ensure that any future structural
+				// changes wind up reflected here too.
+				let Self { num, pos, stride_rem, from, to } = *self;
+
+				match num.cmp(&other.num) {
+					Ordering::Equal => match (from, to).cmp(&(other.from, other.to)) {
+						Ordering::Equal => match (pos as u8).cmp(&(other.pos as u8)) {
+							Ordering::Equal => stride_rem.cmp(&other.stride_rem),
+							cmp => cmp,
+						},
+						cmp => cmp,
+					},
+					cmp => cmp,
+				}
+
+			},
+			_ => {
+				let Self { num, pos, from, to } = *self;
+
+				match num.cmp(&other.num) {
+					Ordering::Equal => match (from, to).cmp(&(other.from, other.to)) {
+						Ordering::Equal => (pos as u8).cmp(&(other.pos as u8)),
+						cmp => cmp,
+					},
+					cmp => cmp,
+				}
+			},
+		}
+	}
+}
+
+impl PartialOrd for Track {
+	#[inline]
+	fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) }
+}
+
 impl Track {
 	#[cfg_attr(
 		not(feature = "ctdb"),
@@ -68,37 +141,49 @@ impl Track {
 }
 
 impl Track {
-	#[cfg(feature = "ctdb")]
 	#[must_use]
 	/// # Const Equality.
 	///
 	/// Same as `a == b`, but const.
-	pub(crate) const fn eq(a: &Self, b: &Self) -> bool {
-		// Destructing is a cheap way to ensure that any future structural
-		// changes wind up reflected here too.
-		let Self { num, pos, stride_rem, from, to } = *a;
-
-		num == b.num &&
-		TrackPosition::eq(pos, b.pos) &&
-		CtdbStrideRem::eq(stride_rem, b.stride_rem) &&
-		from == b.from &&
-		to == b.to
-	}
-
-	#[cfg(not(feature = "ctdb"))]
-	#[must_use]
-	/// # Const Equality.
 	///
-	/// Same as `a == b`, but const.
+	/// ```
+	/// use cdtoc::{Toc, Track};
+	///
+	/// let toc = Toc::from_cdtoc("9+96+5766+A284+E600+11FE5+15913+19A98+1E905+240CB+26280").unwrap();
+	/// let tracks: Vec<Track> = toc.audio_tracks().collect();
+	///
+	/// for [a, b] in tracks.array_windows() {
+	///     // Each track equals itself.
+	///     assert!(*a == *a);
+	///     assert!(Track::eq(a, a));
+	///
+	///     // But not its neighbor.
+	///     assert!(*a != *b);
+	///     assert!(! Track::eq(a, b));
+	/// }
+	/// ```
 	pub(crate) const fn eq(a: &Self, b: &Self) -> bool {
-		// Destructing is a cheap way to ensure that any future structural
-		// changes wind up reflected here too.
-		let Self { num, pos, from, to } = *a;
+		cfg_select! {
+			feature = "ctdb" => {
+				// Destructing is a cheap way to ensure that any future structural
+				// changes wind up reflected here too.
+				let Self { num, pos, stride_rem, from, to } = *a;
 
-		num == b.num &&
-		TrackPosition::eq(pos, b.pos) &&
-		from == b.from &&
-		to == b.to
+				num == b.num &&
+				TrackPosition::eq(pos, b.pos) &&
+				CtdbStrideRem::eq(stride_rem, b.stride_rem) &&
+				from == b.from &&
+				to == b.to
+			},
+			_ => {
+				let Self { num, pos, from, to } = *a;
+
+				num == b.num &&
+				TrackPosition::eq(pos, b.pos) &&
+				from == b.from &&
+				to == b.to
+			},
+		}
 	}
 }
 
@@ -371,6 +456,64 @@ impl Track {
 	///     Some((2939, 2940)),
 	/// );
 	/// ```
+	///
+	/// In practice, this method is most useful when calculating AccurateRip
+	/// checksums for a ([properly offset](https://www.accuraterip.com/driveoffsets.htm))
+	/// track rip.
+	///
+	/// ```
+	/// # use cdtoc::Toc;
+	/// # let toc = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	/// # let pcm: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8];
+	/// // Verify track two from raw PCM bytes, i.e. &[u8].
+	/// let track = toc.audio_track(2).unwrap();
+	///
+	/// if
+	///     // The track is verifiable, and…
+	///     let Some((start, end)) = track.accuraterip_skip_len() &&
+	///
+	///     // The slice can be grouped into sample-sized chunks with no
+	///     // remainder, and…
+	///     let (samples, &[]) = pcm.as_chunks::<4>() &&
+	///
+	///     // The total number of PCM samples matches what's expected for
+	///     // the track.
+	///     samples.len() as u64 == track.samples()
+	/// {
+	///     // Convert the skip counts to a range (for the `samples` slice).
+	///     let rng =
+	///         usize::from(start)..
+	///         samples.len().saturating_sub(usize::from(end));
+	///
+	///     // The checksums are calculated in 64-bit space.
+	///     let mut v1 = 0_u64;
+	///     let mut v2 = 0_u64;
+	///
+	///     // Loop the whole slice; skips still need to advance the index.
+	///     for (idx, [a, b, c, d]) in samples.iter().copied().enumerate() {
+	///         if rng.contains(&idx) {
+	///             // The "line" checksum is just the wrapping product of the
+	///             // sample (as an integer) and its from-one index.
+	///             let line = u64::from_le_bytes([a, b, c, d, 0, 0, 0, 0])
+	///                 .wrapping_mul(idx as u64 + 1);
+	///
+	///             // Version one checksums are nothing more than the
+	///             // wrapping sum of all covered lines. Haha.
+	///             v1 = v1.wrapping_add(line);
+	///
+	///             // Version two checksums make _slightly_ better use of the
+	///             // data by summing the high and low bytes separately.
+	///             v2 = v2.wrapping_add(line >> 32)
+	///                 .wrapping_add(line & 0xFFFF_FFFF);
+	///         }
+	///     }
+	///
+	///     // Discard any remaining high bytes, et voilà, the official
+	///     // AccurateRip checksums!
+	///     let v1 = (v1 & 0xFFFF_FFFF) as u32;
+	///     let v2 = (v2 & 0xFFFF_FFFF) as u32;
+	/// }
+	/// ```
 	pub const fn accuraterip_skip_len(&self) -> Option<(u16, u16)> {
 		/// # Five Sectors in Samples.
 		const FIVE: u16 = SAMPLES_PER_SECTOR * 5;
@@ -450,6 +593,36 @@ impl Track {
 	///     track.ctdb_skip_len(),
 	///     Some((5880, 8820)),
 	/// );
+	/// ```
+	///
+	/// In practice, this method is most useful when calculating CTDB
+	/// checksums for a ([properly offset](https://www.accuraterip.com/driveoffsets.htm))
+	/// track rip.
+	///
+	/// ```
+	/// # mod crc32fast { pub(super) const fn hash(src: &[u8]) -> u32 { 0 } }
+	/// # use cdtoc::Toc;
+	/// # let toc = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	/// # let pcm: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8];
+	/// // Verify track two from raw PCM bytes, i.e. &[u8].
+	/// let track = toc.audio_track(2).unwrap();
+	///
+	/// if
+	///     // The track is verifiable, and…
+	///     let Some((start, end)) = track.ctdb_skip_len() &&
+	///
+	///     // The PCM data length matches what's expected for the track.
+	///     pcm.len() as u64 == track.bytes()
+	/// {
+	///     // Convert the skip counts to a byte range for the slice.
+	///     let rng =
+	///         usize::from(start) * 4..
+	///         pcm.len().saturating_sub(usize::from(end) * 4);
+	///
+	///     // Unlike AccurateRip, CUETools sticks with tried and true
+	///     // CRC32 for its checksums.
+	///     let crc = crc32fast::hash(&pcm[rng]);
+	/// }
 	/// ```
 	pub const fn ctdb_skip_len(&self) -> Option<(u16, u16)> {
 		/// # Ten Sectors in Samples.

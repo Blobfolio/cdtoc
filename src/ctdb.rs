@@ -309,7 +309,7 @@ impl CtdbLookupEntry {
 
 		// We should have everything by this point.
 		if track_checksums.len() != toc.audio_len() { return None; }
-		if stride != Some(CtdbParityFingerprint::STRIDE) { return None; }
+		if stride != Some(Self::STRIDE) { return None; }
 		let id = id?;
 		let confidence = confidence?;
 		let npar = npar?;
@@ -441,15 +441,21 @@ pub enum CtdbParityData {
 	/// # Parity Size: 8.
 	///
 	/// This is used for records with eight symbols.
-	Npar8(CtdbRawParityData<{(CtdbParityFingerprint::STRIDE.get() as usize) * 8 * 2}>),
+	Npar8(CtdbRawParityData<{Self::NPAR8}>),
 
 	/// # Parity Size: 16.
 	///
 	/// This is used for records with sixteen symbols.
-	Npar16(CtdbRawParityData<{(CtdbParityFingerprint::STRIDE.get() as usize) * 16 * 2}>),
+	Npar16(CtdbRawParityData<{Self::NPAR16}>),
 }
 
 impl CtdbParityData {
+	/// # NPAR8 Size.
+	const NPAR8: usize =  (Self::STRIDE.get() as usize) * 2 * 8;
+
+	/// # NPAR16 Size.
+	const NPAR16: usize = (Self::STRIDE.get() as usize) * 2 * 16;
+
 	/// # Stride.
 	///
 	/// The parity stride is always ten sectors worth of samples, `5880`.
@@ -469,7 +475,7 @@ impl CtdbParityData {
 		) -> Option<Box<[u16; DATA]>> {
 			const {
 				assert!(NPAR == 8 || NPAR == 16, "BUG: npar must be 8 or 16.");
-				assert!(DATA == NPAR * 5880 * 2, "BUG: invalid parity length for npar.");
+				assert!(DATA == NPAR * (CtdbParityData::STRIDE.get() as usize) * 2, "BUG: invalid parity length for npar.");
 			}
 
 			// Group by pair and make sure the length matches what we're
@@ -485,12 +491,12 @@ impl CtdbParityData {
 				.copied()
 				.map(u16::from_le_bytes)
 				.collect::<Vec<u16>>()
-				.try_into()
+				.try_into() // This can't actually fail.
 				.ok()?;
 
 			// Return it if the syndrome matches!
 			if syndrome.iter().copied().eq(
-				out.iter().copied().step_by(usize::from(CtdbParityFingerprint::STRIDE.get()) * 2)
+				out.iter().copied().step_by(usize::from(CtdbParityData::STRIDE.get()) * 2)
 			) {
 				Some(out)
 			}
@@ -514,23 +520,24 @@ impl CtdbParityData {
 	/// and should be preferred if you have the fingerprint handy, but if you
 	/// don't, this is the next best thing.
 	pub fn from_bytes(raw: &[u8]) -> Option<Self> {
-		const LEN8: usize =   8 * 5880 * 2;
-		const LEN16: usize = 16 * 5880 * 2;
-
-		let pairs = raw.as_chunks::<2>();
-		if ! matches!(pairs.0.len(), LEN8 | LEN16) || ! pairs.1.is_empty() {
-			return None;
+		/// # Combine and Box.
+		fn transform<const N: usize>(chunks: &[[u8; 2]; N]) -> Box<[u16; N]> {
+			chunks.iter()
+				.copied()
+				.map(u16::from_le_bytes)
+				.collect::<Vec<u16>>()
+				.try_into() // Input and output are both N; the compiler will
+				.unwrap()   // optimize away the impossible panic.
 		}
 
-		let tmp = pairs.0
-			.iter()
-			.copied()
-			.map(u16::from_le_bytes)
-			.collect::<Vec<u16>>();
-
-		// We already checked the length so neither branch should fail.
-		if tmp.len() == LEN8 { tmp.try_into().ok().map(Self::Npar8) }
-		else { tmp.try_into().ok().map(Self::Npar16) }
+		match raw.as_chunks::<2>() {
+			// Eight.
+			(v, &[]) if let Some(v) = v.as_array::<{Self::NPAR8}>()  => Some(Self::Npar8(transform(v))),
+			// Sixteen.
+			(v, &[]) if let Some(v) = v.as_array::<{Self::NPAR16}>() => Some(Self::Npar16(transform(v))),
+			// Invalid size.
+			_ => None,
+		}
 	}
 }
 
