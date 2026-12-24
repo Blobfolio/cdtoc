@@ -45,36 +45,68 @@ pub struct Track {
 }
 
 impl Ord for Track {
-	#[cfg(feature = "ctdb")]
+	/// # Ordering.
+	///
+	/// ```
+	/// use cdtoc::Toc;
+	///
+	/// // Tracks are sorted primarily by number.
+	/// let toc1 = Toc::from_cdtoc("4+96+2D2B+6256+B327+D84A").unwrap();
+	/// let tracks1 = toc1.audio_tracks().collect::<Vec<_>>();
+	/// assert_eq!(tracks1.len(), 4);
+	/// assert!(tracks1.is_sorted());
+	///
+	/// // And secondarily by start/end sector positions.
+	/// let toc2 = Toc::from_cdtoc("4+B6+76B6+10635+1575C+1B64A").unwrap();
+	/// let tracks2 = toc2.audio_tracks().collect::<Vec<_>>();
+	/// assert!(
+	///     tracks1.len() == tracks2.len() &&
+	///     tracks1.iter().zip(tracks2.iter()).all(|(a, b)| a < b)
+	/// );
+	///
+	/// // Comparison beyond that isn't particularly meaningful, but it is
+	/// // consistent.
+	/// let toc3 = Toc::from_cdtoc("1+96+2D2B").unwrap();
+	/// let tracks3 = toc3.audio_tracks().collect::<Vec<_>>();
+	///
+	/// // Same number and location.
+	/// assert_eq!(tracks1[0].number(),       tracks3[0].number());
+	/// assert_eq!(tracks1[0].sector_range(), tracks3[0].sector_range());
+	///
+	/// // But different in other ways.
+	/// assert!(tracks1[0] <  tracks3[0]);
+	/// assert!(tracks1[0] != tracks3[0]);
+	/// ```
 	fn cmp(&self, other: &Self) -> Ordering {
-		// Destructing is a cheap way to ensure that any future structural
-		// changes wind up reflected here too.
-		let Self { num, pos, stride_rem, from, to } = *self;
+		cfg_select! {
+			feature = "ctdb" => {
+				// Destructing is a cheap way to ensure that any future structural
+				// changes wind up reflected here too.
+				let Self { num, pos, stride_rem, from, to } = *self;
 
-		match num.cmp(&other.num) {
-			Ordering::Equal => match (from, to).cmp(&(other.from, other.to)) {
-				Ordering::Equal => match (pos as u8).cmp(&(other.pos as u8)) {
-					Ordering::Equal => stride_rem.cmp(&other.stride_rem),
+				match num.cmp(&other.num) {
+					Ordering::Equal => match (from, to).cmp(&(other.from, other.to)) {
+						Ordering::Equal => match (pos as u8).cmp(&(other.pos as u8)) {
+							Ordering::Equal => stride_rem.cmp(&other.stride_rem),
+							cmp => cmp,
+						},
+						cmp => cmp,
+					},
 					cmp => cmp,
-				},
-				cmp => cmp,
-			},
-			cmp => cmp,
-		}
-	}
+				}
 
-	#[cfg(not(feature = "ctdb"))]
-	fn cmp(&self, other: &Self) -> Ordering {
-		// Destructing is a cheap way to ensure that any future structural
-		// changes wind up reflected here too.
-		let Self { num, pos, from, to } = *self;
-
-		match num.cmp(&other.num) {
-			Ordering::Equal => match (from, to).cmp(&(other.from, other.to)) {
-				Ordering::Equal => (pos as u8).cmp(&(other.pos as u8)),
-				cmp => cmp,
 			},
-			cmp => cmp,
+			_ => {
+				let Self { num, pos, from, to } = *self;
+
+				match num.cmp(&other.num) {
+					Ordering::Equal => match (from, to).cmp(&(other.from, other.to)) {
+						Ordering::Equal => (pos as u8).cmp(&(other.pos as u8)),
+						cmp => cmp,
+					},
+					cmp => cmp,
+				}
+			},
 		}
 	}
 }
@@ -109,37 +141,49 @@ impl Track {
 }
 
 impl Track {
-	#[cfg(feature = "ctdb")]
 	#[must_use]
 	/// # Const Equality.
 	///
 	/// Same as `a == b`, but const.
-	pub(crate) const fn eq(a: &Self, b: &Self) -> bool {
-		// Destructing is a cheap way to ensure that any future structural
-		// changes wind up reflected here too.
-		let Self { num, pos, stride_rem, from, to } = *a;
-
-		num == b.num &&
-		TrackPosition::eq(pos, b.pos) &&
-		CtdbStrideRem::eq(stride_rem, b.stride_rem) &&
-		from == b.from &&
-		to == b.to
-	}
-
-	#[cfg(not(feature = "ctdb"))]
-	#[must_use]
-	/// # Const Equality.
 	///
-	/// Same as `a == b`, but const.
+	/// ```
+	/// use cdtoc::{Toc, Track};
+	///
+	/// let toc = Toc::from_cdtoc("9+96+5766+A284+E600+11FE5+15913+19A98+1E905+240CB+26280").unwrap();
+	/// let tracks: Vec<Track> = toc.audio_tracks().collect();
+	///
+	/// for [a, b] in tracks.array_windows() {
+	///     // Each track equals itself.
+	///     assert!(*a == *a);
+	///     assert!(Track::eq(a, a));
+	///
+	///     // But not its neighbor.
+	///     assert!(*a != *b);
+	///     assert!(! Track::eq(a, b));
+	/// }
+	/// ```
 	pub(crate) const fn eq(a: &Self, b: &Self) -> bool {
-		// Destructing is a cheap way to ensure that any future structural
-		// changes wind up reflected here too.
-		let Self { num, pos, from, to } = *a;
+		cfg_select! {
+			feature = "ctdb" => {
+				// Destructing is a cheap way to ensure that any future structural
+				// changes wind up reflected here too.
+				let Self { num, pos, stride_rem, from, to } = *a;
 
-		num == b.num &&
-		TrackPosition::eq(pos, b.pos) &&
-		from == b.from &&
-		to == b.to
+				num == b.num &&
+				TrackPosition::eq(pos, b.pos) &&
+				CtdbStrideRem::eq(stride_rem, b.stride_rem) &&
+				from == b.from &&
+				to == b.to
+			},
+			_ => {
+				let Self { num, pos, from, to } = *a;
+
+				num == b.num &&
+				TrackPosition::eq(pos, b.pos) &&
+				from == b.from &&
+				to == b.to
+			},
+		}
 	}
 }
 

@@ -9,6 +9,8 @@
 
 ### Changed
 
+* Improved documentation
+* Improved test coverage
 * Miscellaneous code cleanup and lints
 
 
